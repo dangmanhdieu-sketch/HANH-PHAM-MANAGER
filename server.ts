@@ -449,7 +449,7 @@ app.put('/api/nhanvien/:id', authenticateToken, (req: AuthRequest, res: Response
         HoTen: user.HoTen,
         Email: user.Email,
       });
-      const { MatKhau: _, ...safe } = updated;
+      const { MatKhau: _, MatKhauHienThi: __, ...safe } = updated;
       return res.json(safe);
     }
 
@@ -458,7 +458,7 @@ app.put('/api/nhanvien/:id', authenticateToken, (req: AuthRequest, res: Response
       HoTen: user.HoTen,
       Email: user.Email,
     });
-    const { MatKhau: _, ...safe } = updated;
+    const { MatKhau: _, MatKhauHienThi: __, ...safe } = updated;
     return res.json(safe);
   } catch (err: any) {
     return res.status(400).json({ error: err.message });
