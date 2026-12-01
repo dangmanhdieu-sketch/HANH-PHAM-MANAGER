@@ -1913,15 +1913,24 @@ app.get('/api/backup/download', authenticateToken, requireAdmin, (_req: AuthRequ
 });
 
 app.post('/api/backup/restore', authenticateToken, requireAdmin, async (req: AuthRequest, res: Response) => {
+  const startedAt = Date.now();
+  const incomingData = req.body;
+  const tableCounts = incomingData && typeof incomingData === 'object'
+    ? Object.fromEntries(['NHANVIEN','CHAMCONG','LUONG','TAM_UNG','HOAHONG','THONGKE','AUDIT_LOG','NOTIFICATIONS','QUAN_LY'].map((key) => [key, Array.isArray(incomingData[key]) ? incomingData[key].length : (incomingData[key] == null ? 0 : 'non-array')]))
+    : {};
+  let payloadBytes = 0;
+  try { payloadBytes = Buffer.byteLength(JSON.stringify(incomingData || {}), 'utf8'); } catch { payloadBytes = -1; }
+  console.info('[RESTORE] request received', { payloadBytes, tableCounts, actor: req.user?.Email });
   try {
-    const incomingData = req.body;
     await dbService.restoreDatabase(incomingData, {
       HoTen: req.user!.HoTen,
       Email: req.user!.Email,
     });
+    console.info('[RESTORE] completed', { elapsedMs: Date.now() - startedAt, payloadBytes, tableCounts });
     return res.json({ message: 'Đã khôi phục cơ sở dữ liệu thành công.' });
   } catch (err: any) {
-    return res.status(400).json({ error: err.message });
+    console.error('[RESTORE] failed', { elapsedMs: Date.now() - startedAt, payloadBytes, tableCounts, error: err?.message || String(err), stack: err?.stack });
+    return res.status(500).json({ error: err.message || 'Khôi phục thất bại; kiểm tra nhật ký máy chủ.' });
   }
 });
 
