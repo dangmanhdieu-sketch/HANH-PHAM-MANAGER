@@ -2753,13 +2753,38 @@ class DatabaseService {
     this.quanLyDirtyIds.clear();
     this.quanLyDeletedIds.clear();
 
-    // A restore is a full authoritative snapshot. Never replay delta IDs
-    // captured from the database that existed before this restore.
+    // Restore is a full snapshot, not a normal mutation. Persist every table,
+    // including tables ordinarily managed through record-level deltas, and set
+    // cut-off checkpoints so pre-restore deltas cannot overlay restored data.
     this.refreshKPIs();
     try {
+      const restoreCheckpoint = new Date().toISOString();
+      const restoreDeltaCheckpoints = {
+        HOAHONG: restoreCheckpoint,
+        QUAN_LY: restoreCheckpoint,
+        CHAMCONG: restoreCheckpoint,
+      };
+      await this.persistToFirestoreNow(this.firestoreTables, restoreDeltaCheckpoints);
+      this.firestoreDeltaCheckpoints = { ...restoreDeltaCheckpoints };
+      this.hoaHongRecordStorageEnabled = false;
+      if (this.firestore) {
+        const rootRef = this.firestore.collection(this.firestoreCollection).doc(this.firestoreDocument);
+        await rootRef.collection('meta').doc('HOAHONG_RECORDS').delete();
+        // AUDIT_LOG deltas have no checkpoint, so remove old overlay records.
+        const auditRef = rootRef.collection('auditLogMutations');
+        while (true) {
+          const page = await auditRef.limit(400).get();
+          if (page.empty) break;
+          const batch = this.firestore!.batch();
+          page.docs.forEach((doc) => batch.delete(doc.ref));
+          await batch.commit();
+        }
+      }
+      this.captureFirestoreSnapshots();
+      this.logAudit(adminUser.HoTen, adminUser.Email, 'Khôi phục database', 'Đã khôi phục toàn bộ database từ bản backup');
       await this.saveAndVerify();
     } catch (error) {
-      // Keep the old in-memory state if the authoritative snapshot write fails.
+      // Keep old in-memory state if restore fails; report the failure explicitly.
       this.db = previousDatabase;
       throw error;
     }
