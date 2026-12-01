@@ -327,19 +327,40 @@ export const PayrollManagement: React.FC<PayrollManagementProps> = ({
     doc.document.close();
   };
 
-  const printPayslip = () => {
+  const printPayslip = async () => {
     const source = document.getElementById('payslip-print-area');
     if (!source || !previewPayslip) { alert('Không tìm thấy nội dung phiếu lương.'); return; }
-    const printWindow = window.open('', '_blank');
-    if (!printWindow) { alert('Trình duyệt đang chặn cửa sổ in. Hãy cho phép cửa sổ bật lên rồi thử lại.'); return; }
-    const returnUrl = window.location.href;
-    // Build a self-contained printable document; do not rely on the app's external Tailwind CSS.
-    const printableHtml = source.innerHTML;
-    const safeTitle = 'Phiếu lương - ' + String(previewPayslip.HoTen || 'Nhan vien') + ' - ' + String(previewPayslip.Thang || '');
-    const returnBar = '<div class="payslip-return no-print"><button id="back-to-app">← QUAY LẠI ỨNG DỤNG</button><button onclick="window.print()">IN / LƯU PDF</button></div>';
-    printWindow.document.open();
-    printWindow.document.write('<!doctype html><html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>' + safeTitle + '</title><style>*{box-sizing:border-box}body{background:#fff!important;color:#222;font-family:Arial,sans-serif;font-size:12px;margin:0;padding:20px}.payslip-return{position:sticky;top:0;z-index:9999;display:flex;justify-content:space-between;gap:10px;padding:10px;background:#fff;border-bottom:1px solid #ddd;margin-bottom:20px}.payslip-return button{border:0;border-radius:8px;background:#292524;color:white;padding:12px 14px;font-size:12px;font-weight:bold}.payslip-page{max-width:760px;margin:20px auto;background:#fff;padding:0}.payslip-page h2{font-size:20px}.payslip-page h3{font-size:14px}.payslip-page table{width:100%;border-collapse:collapse;margin:10px 0}.payslip-page th,.payslip-page td{border:1px solid #ddd;padding:8px;vertical-align:top}.payslip-page th{background:#f5f1e9}.payslip-page p{margin:5px 0}.payslip-page .grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.payslip-page .border{border:1px solid #ddd}.payslip-page .border-t-2{border-top:2px solid #222}.payslip-page .text-right{text-align:right}.payslip-page .text-center{text-align:center}.payslip-page .font-bold{font-weight:bold}.payslip-page .font-semibold{font-weight:600}.payslip-page .space-y-6>*+*{margin-top:20px}.payslip-page .space-y-2>*+*{margin-top:8px}@media print{body{padding:0}.no-print{display:none!important}.payslip-page{margin:0 auto;max-width:none}}@media(max-width:600px){body{padding:10px}}</style></head><body>' + returnBar + '<main class="payslip-page">' + printableHtml + '</main>' + '<script>document.getElementById("back-to-app").addEventListener("click",function(){try{if(window.opener&&!window.opener.closed){window.opener.focus();window.close();return;}}catch(e){}if(history.length>1){history.back();return;}location.href=' + JSON.stringify(returnUrl) + ';});</script></body></html>');
-    printWindow.document.close();
+    try {
+      const { default: html2canvas } = await import('html2canvas');
+      const { jsPDF } = await import('jspdf');
+      const clone = source.cloneNode(true) as HTMLElement;
+      clone.id = 'payslip-pdf-render';
+      clone.style.cssText = 'width:780px;max-width:none;background:#fff;color:#222;padding:28px;font-family:Arial,sans-serif;overflow:visible;position:static;';
+      clone.querySelectorAll('*').forEach((el) => {
+        const node = el as HTMLElement;
+        node.style.maxWidth = 'none';
+        node.style.overflow = 'visible';
+      });
+      const host = document.createElement('div');
+      host.style.cssText = 'position:fixed;left:-10000px;top:0;width:820px;background:#fff;z-index:-1;';
+      host.appendChild(clone); document.body.appendChild(host);
+      await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      const canvas = await html2canvas(clone, { scale: 2, backgroundColor: '#ffffff', useCORS: true, width: 780, windowWidth: 820 });
+      document.body.removeChild(host);
+      const pdf = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+      const pageWidth = 190, pageHeight = 277;
+      const imgWidth = pageWidth, imgHeight = canvas.height * imgWidth / canvas.width;
+      const image = canvas.toDataURL('image/png');
+      let heightLeft = imgHeight, position = 10;
+      pdf.addImage(image, 'PNG', 10, position, imgWidth, imgHeight);
+      heightLeft -= pageHeight;
+      while (heightLeft > 0) { pdf.addPage(); position = heightLeft - imgHeight + 10; pdf.addImage(image, 'PNG', 10, position, imgWidth, imgHeight); heightLeft -= pageHeight; }
+      const clean = String(previewPayslip.HoTen || 'NhanVien').replace(/[\\/:*?"<>|]/g, '_').trim();
+      pdf.save('Phieu-luong-' + clean + '-' + String(previewPayslip.Thang || '').replace('/', '-') + '.pdf');
+    } catch (error) {
+      console.error('PDF payslip export error:', error);
+      alert('Xuất PDF thất bại. Vui lòng thử lại hoặc gửi ảnh lỗi cho quản trị.');
+    }
   };
 
   // Preview computed ThucLanh in edit form
@@ -851,11 +872,11 @@ export const PayrollManagement: React.FC<PayrollManagementProps> = ({
               <div className="flex items-center gap-2">
                 <button
                   type="button"
-                  onClick={() => window.print()}
+                  onClick={() => void printPayslip()}
                   className="flex items-center gap-1.5 px-3 py-1.5 border border-stone-300 hover:bg-white rounded-lg text-xs font-medium text-stone-700 transition"
                 >
                   <Printer className="w-3.5 h-3.5" />
-                  <span>In Phiếu Lương</span>
+                  <span>TẢI PDF PHIẾU LƯƠNG</span>
                 </button>
               </div>
             </div>
