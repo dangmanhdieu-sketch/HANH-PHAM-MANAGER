@@ -27,7 +27,8 @@
     "vite": "^8.3.0",
     "firebase-admin": "^14.5.0",
     "qrcode": "^1.5.4",
-    "html5-qrcode": "^2.3.8"
+    "html5-qrcode": "^2.3.8",
+    "jspdf": "^3.0.3"
   },
   "devDependencies": {
     "@types/bcryptjs": "^3.0.0",
