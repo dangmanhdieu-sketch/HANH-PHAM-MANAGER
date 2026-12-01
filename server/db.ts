@@ -2789,12 +2789,6 @@ class DatabaseService {
       throw error;
     }
 
-    this.logAudit(
-      adminUser.HoTen,
-      adminUser.Email,
-      'Khôi phục database',
-      `Đã khôi phục toàn bộ database từ bản backup`
-    );
     return true;
   }
 
