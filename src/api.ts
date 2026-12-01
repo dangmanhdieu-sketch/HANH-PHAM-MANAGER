@@ -963,11 +963,27 @@ export const api = {
     // RESTORE BACKUP
     // -------------------------------------------------------
 
-    async restoreBackup(data: unknown): Promise<{ message: string }> {
-      return request<{ message: string }>('/api/backup/restore', {
-        method: 'POST',
-        body: JSON.stringify(data),
-      });
+    async restoreBackup(rawJson: string): Promise<{ message: string }> {
+      const token = authStorage.getToken();
+      if (!token) throw new Error('Chưa đăng nhập. Vui lòng đăng nhập lại.');
+      let res: Response;
+      try {
+        res = await fetch('/api/backup/restore', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+          body: rawJson,
+        });
+      } catch (error: any) {
+        throw new Error('Kết nối bị ngắt khi gửi file khôi phục. Dữ liệu chưa được xác nhận khôi phục; hãy kiểm tra nhật ký máy chủ.');
+      }
+      if (res.status === 401) {
+        authStorage.clear();
+        window.dispatchEvent(new Event('auth:unauthorized'));
+      }
+      let data: any = {};
+      try { data = await res.json(); } catch { /* handled below */ }
+      if (!res.ok) throw new Error(data?.error || 'Khôi phục thất bại. Hãy kiểm tra nhật ký máy chủ.');
+      return data as { message: string };
     },
 
     // -------------------------------------------------------
