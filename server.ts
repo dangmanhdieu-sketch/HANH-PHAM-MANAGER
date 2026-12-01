@@ -129,6 +129,11 @@ app.use('/api', (req: Request, res: Response, next: NextFunction) => {
   // turn a successful credential check into a failed login because an audit
   // write is temporarily unavailable. The login audit is queued separately.
   if (req.method === 'POST' && req.path === '/auth/login') return next();
+  // Full backup restore already performs its own staged Firestore persistence
+  // and durability barrier inside restoreDatabase. Running the generic mutation
+  // barrier a second time would rewrite the restored tables again and can keep
+  // a large mobile restore request open long enough to be dropped.
+  if (req.method === 'POST' && req.path === '/backup/restore') return next();
   if (!['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) return next();
 
   const originalSend = res.send.bind(res);
