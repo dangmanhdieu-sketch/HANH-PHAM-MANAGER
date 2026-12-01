@@ -119,26 +119,50 @@ export const AuditAndAutomation: React.FC<AuditAndAutomationProps> = ({ onRefres
   };
 
   const handleRestoreFile = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
+    const input = e.currentTarget;
+    const file = input.files?.[0];
     if (!file) return;
-
+    // Avoid accidental memory exhaustion on mobile Safari from oversized files.
+    if (file.size > 50 * 1024 * 1024) {
+      alert('File backup quá lớn (tối đa 50 MB). Hãy kiểm tra file hoặc thử trên máy tính.');
+      input.value = '';
+      return;
+    }
     if (!confirm('CẢNH BÁO: Khôi phục database sẽ ghi đè toàn bộ dữ liệu hiện tại bằng dữ liệu trong bản backup. Bạn có chắc chắn muốn tiếp tục?')) {
+      input.value = '';
       return;
     }
 
+    setRestoring(true);
     const reader = new FileReader();
+    reader.onerror = () => {
+      alert('Không đọc được file backup. Hãy tải lại file JSON và thử lại.');
+      setRestoring(false);
+      input.value = '';
+    };
+    reader.onabort = () => {
+      alert('Đã hủy đọc file backup.');
+      setRestoring(false);
+      input.value = '';
+    };
     reader.onload = async () => {
       try {
-        setRestoring(true);
-        const parsed = JSON.parse(reader.result as string);
+        const parsed = JSON.parse(String(reader.result || ''));
+        if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.NHANVIEN)) {
+          throw new Error('File JSON không đúng cấu trúc backup HẠNH PHẠM MANAGER (thiếu bảng NHANVIEN).');
+        }
         await api.system.restoreBackup(parsed);
         alert('Khôi phục database thành công!');
         await loadData();
-        onRefreshAll();
+        await onRefreshAll();
       } catch (err: any) {
-        alert('Lỗi khôi phục: ' + (err.message || 'File JSON không hợp lệ'));
+        const msg = err?.message === 'Load failed'
+          ? 'Không kết nối được máy chủ hoặc kết nối bị ngắt khi gửi file. Dữ liệu chưa được xác nhận khôi phục. Kiểm tra mạng, thử lại và xem nhật ký máy chủ.'
+          : (err?.message || 'File JSON không hợp lệ');
+        alert('Lỗi khôi phục: ' + msg);
       } finally {
         setRestoring(false);
+        input.value = '';
       }
     };
     reader.readAsText(file);
