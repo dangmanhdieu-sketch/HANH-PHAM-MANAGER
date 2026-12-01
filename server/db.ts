@@ -2718,9 +2718,15 @@ class DatabaseService {
     if (!incoming.NHANVIEN || !Array.isArray(incoming.NHANVIEN)) {
       throw new Error('Dữ liệu phục hồi không hợp lệ: thiếu bảng NHANVIEN');
     }
+    const restoreStartedAt = Date.now();
+    const restoreCounts = Object.fromEntries(['NHANVIEN','CHAMCONG','LUONG','TAM_UNG','HOAHONG','THONGKE','AUDIT_LOG','NOTIFICATIONS','QUAN_LY'].map((key) => [key, Array.isArray((incoming as any)[key]) ? (incoming as any)[key].length : 0]));
+    let restoreBytes = 0;
+    try { restoreBytes = Buffer.byteLength(JSON.stringify(incoming), 'utf8'); } catch { restoreBytes = -1; }
+    console.info('[RESTORE] database stage: validate passed', { restoreBytes, restoreCounts });
     // Make safety backup of current state first.
     // Keep the current live database untouched until the incoming payload passes validation.
     this.backupDatabase();
+    console.info('[RESTORE] database stage: safety backup created', { elapsedMs: Date.now() - restoreStartedAt });
 
     const restored: DatabaseSchema = {
       ...incoming,
@@ -2742,6 +2748,7 @@ class DatabaseService {
     await this.firestoreSaveQueue.catch((error) => {
       console.error('[Firebase] Previous queued write failed before restore:', error);
     });
+    console.info('[RESTORE] database stage: prior writes drained', { elapsedMs: Date.now() - restoreStartedAt });
 
     const previousDatabase = this.db;
     this.db = restored;
@@ -2764,7 +2771,9 @@ class DatabaseService {
         QUAN_LY: restoreCheckpoint,
         CHAMCONG: restoreCheckpoint,
       };
+      console.info('[RESTORE] database stage: Firestore snapshot write started', { tables: this.firestoreTables, restoreBytes, restoreCounts });
       await this.persistToFirestoreNow(this.firestoreTables, restoreDeltaCheckpoints);
+      console.info('[RESTORE] database stage: Firestore snapshot write finished', { elapsedMs: Date.now() - restoreStartedAt });
       this.firestoreDeltaCheckpoints = { ...restoreDeltaCheckpoints };
       this.hoaHongRecordStorageEnabled = false;
       if (this.firestore) {
