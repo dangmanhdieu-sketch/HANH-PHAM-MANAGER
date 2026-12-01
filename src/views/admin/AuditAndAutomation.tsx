@@ -147,11 +147,14 @@ export const AuditAndAutomation: React.FC<AuditAndAutomationProps> = ({ onRefres
     };
     reader.onload = async () => {
       try {
-        const parsed = JSON.parse(String(reader.result || ''));
+        const rawJson = String(reader.result || '');
+        const parsed = JSON.parse(rawJson);
         if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.NHANVIEN)) {
           throw new Error('File JSON không đúng cấu trúc backup HẠNH PHẠM MANAGER (thiếu bảng NHANVIEN).');
         }
-        await api.system.restoreBackup(parsed);
+        // Send the original file text directly. Avoid stringify(parsed), which creates
+        // another large string and increases peak memory use on mobile browsers.
+        await api.system.restoreBackup(rawJson);
         alert('Khôi phục database thành công!');
         await loadData();
         await onRefreshAll();
