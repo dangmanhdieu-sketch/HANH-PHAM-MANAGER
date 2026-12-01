@@ -1013,6 +1013,23 @@ class DatabaseService {
         }
       });
     }
+    // Write oversized payload parts first, then publish each manifest only after all parts are committed.
+    for (const item of writes as any[]) {
+      const parts: string[] | undefined = item._parts;
+      if (!parts) continue;
+      const partsRef = rootRef.collection('hoaHongMutationChunks').doc(item.id).collection('parts');
+      for (let offset = 0; offset < parts.length; offset += 400) {
+        const batch = this.firestore.batch();
+        for (let index = offset; index < Math.min(offset + 400, parts.length); index++) {
+          batch.set(partsRef.doc(String(index)), { index, data: parts[index] });
+        }
+        await batch.commit();
+      }
+      await this.firestore.runTransaction(async (transaction) => {
+        await this.assertFirestoreWriterLease(transaction);
+        transaction.set(collection.doc(item.id), { deleted: false, chunked: true, chunkCount: parts.length, updatedAt: new Date().toISOString() }, { merge: false });
+      });
+    }
     for (const item of writes) {
       if (item.record) this.hoaHongPersistedSnapshots.set(item.id, JSON.stringify(item.record));
       else this.hoaHongPersistedSnapshots.delete(item.id);
@@ -1046,7 +1063,22 @@ class DatabaseService {
         byId.delete(doc.id);
         continue;
       }
-      const storedRecord = payload.record;
+      let storedRecord = payload.record;
+      // Oversized commission mutation records are stored as a manifest plus chunk documents.
+      if (payload.chunked === true && Number.isInteger(payload.chunkCount) && payload.chunkCount > 0) {
+        const chunkSnapshot = await rootRef.collection('hoaHongMutationChunks').doc(doc.id).collection('parts').get();
+        const parts = new Map<number, string>();
+        for (const chunkDoc of chunkSnapshot.docs) {
+          const chunkData = chunkDoc.data() || {};
+          if (typeof chunkData.data === 'string' && Number.isInteger(chunkData.index)) parts.set(chunkData.index, chunkData.data);
+        }
+        if (parts.size !== payload.chunkCount) throw new Error(`[Firebase] Incomplete HOAHONG chunks for ${doc.id}; refusing unsafe startup.`);
+        storedRecord = Array.from({ length: payload.chunkCount }, (_, index) => {
+          const part = parts.get(index);
+          if (part === undefined) throw new Error(`[Firebase] Missing HOAHONG chunk ${index} for ${doc.id}.`);
+          return part;
+        }).join('');
+      }
       const record = restoreFirestoreValue(typeof storedRecord === 'string' ? JSON.parse(storedRecord) : storedRecord) as HoaHong | undefined;
       if (!record || String(record.HoaHongID || '') !== doc.id) {
         throw new Error(`[Firebase] Invalid HOAHONG mutation delta ${doc.id}; refusing unsafe startup.`);
@@ -1082,7 +1114,18 @@ class DatabaseService {
           if (item.deleted) {
             transaction.set(ref, { deleted: true, updatedAt }, { merge: false });
           } else {
-            transaction.set(ref, { deleted: false, record: JSON.stringify(sanitizeFirestoreValue(item.record)), updatedAt }, { merge: false });
+            const serialized = JSON.stringify(sanitizeFirestoreValue(item.record));
+            // Firestore document limit is ~1 MiB. Keep inline payloads comfortably below it;
+            // split large commission JSON across dedicated chunk documents.
+            const CHUNK_SIZE = 350000;
+            if (Buffer.byteLength(serialized, 'utf8') <= CHUNK_SIZE) {
+              transaction.set(ref, { deleted: false, record: serialized, updatedAt }, { merge: false });
+            } else {
+              const parts: string[] = [];
+              for (let start = 0; start < serialized.length; start += CHUNK_SIZE) parts.push(serialized.slice(start, start + CHUNK_SIZE));
+              transaction.set(ref, { deleted: false, chunkedPending: true, updatedAt }, { merge: false });
+              (item as any)._parts = parts;
+            }
           }
         }
       });
