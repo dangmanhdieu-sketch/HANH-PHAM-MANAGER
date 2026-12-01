@@ -929,6 +929,47 @@ export const PayrollManagement: React.FC<PayrollManagementProps> = ({
                 </tbody>
               </table>
 
+              {/* Detailed approved commission ledger for employee reconciliation */}
+              {(() => {
+                const payrollMonth = String(previewPayslip.Thang || '');
+                const approvedDetails = commissionList.filter((item) => {
+                  const date = String(item.Ngay || '');
+                  const monthKey = date.length >= 7 ? date.slice(5, 7) + '/' + date.slice(0, 4) : '';
+                  return String(item.NhanVienID) === String(previewPayslip.NhanVienID)
+                    && monthKey === payrollMonth
+                    && item.TrangThai === 'Đã duyệt';
+                });
+                return (
+                  <section className="space-y-2">
+                    <h3 className="text-sm font-bold uppercase tracking-wide text-stone-800">Chi tiết hoa hồng đã duyệt — đối chiếu</h3>
+                    <table className="w-full text-xs border-collapse">
+                      <thead><tr className="bg-stone-100">
+                        <th className="border border-stone-200 p-2 text-left">Ngày</th>
+                        <th className="border border-stone-200 p-2 text-left">Nội dung</th>
+                        <th className="border border-stone-200 p-2 text-right">Tiền show</th>
+                        <th className="border border-stone-200 p-2 text-right">Hoa hồng</th>
+                      </tr></thead>
+                      <tbody>
+                        {approvedDetails.length ? approvedDetails.map((item) => (
+                          <tr key={item.HoaHongID}>
+                            <td className="border border-stone-200 p-2 whitespace-nowrap">{item.Ngay}</td>
+                            <td className="border border-stone-200 p-2">{item.NoiDung || item.LoaiKhoan || '—'}</td>
+                            <td className="border border-stone-200 p-2 text-right whitespace-nowrap">{Number(item.LoaiKhoan === 'Tiền Show' ? item.SoTienHoaHong || item.DoanhThu || 0 : 0).toLocaleString('vi-VN')} đ</td>
+                            <td className="border border-stone-200 p-2 text-right whitespace-nowrap">{Number(item.LoaiKhoan !== 'Tiền Show' ? item.SoTienHoaHong || 0 : 0).toLocaleString('vi-VN')} đ</td>
+                          </tr>
+                        )) : <tr><td colSpan={4} className="border border-stone-200 p-2 text-center text-stone-500">Không có khoản hoa hồng đã duyệt được ghi nhận chi tiết trong kỳ này.</td></tr>}
+                      </tbody>
+                      <tfoot><tr className="bg-stone-50 font-bold">
+                        <td colSpan={2} className="border border-stone-200 p-2">Tổng chi tiết liệt kê</td>
+                        <td className="border border-stone-200 p-2 text-right">{approvedDetails.filter((item) => item.LoaiKhoan === 'Tiền Show').reduce((sum, item) => sum + Number(item.SoTienHoaHong || item.DoanhThu || 0), 0).toLocaleString('vi-VN')} đ</td>
+                        <td className="border border-stone-200 p-2 text-right">{approvedDetails.filter((item) => item.LoaiKhoan !== 'Tiền Show').reduce((sum, item) => sum + Number(item.SoTienHoaHong || 0), 0).toLocaleString('vi-VN')} đ</td>
+                      </tr></tfoot>
+                    </table>
+                    <p className="text-[10px] text-stone-500">Chi tiết chỉ liệt kê các khoản đã duyệt trong kỳ; phần tổng lương phía trên vẫn giữ nguyên số liệu bảng lương đã lưu.</p>
+                  </section>
+                );
+              })()}
+
               {/* Signatures */}
               <div className="grid grid-cols-2 text-center text-xs pt-8 border-t border-dashed border-stone-200">
                 <div>
