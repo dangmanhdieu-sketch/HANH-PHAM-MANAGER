@@ -349,12 +349,23 @@ export const PayrollManagement: React.FC<PayrollManagementProps> = ({
       document.body.removeChild(host);
       const pdf = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
       const pageWidth = 190, pageHeight = 277;
-      const imgWidth = pageWidth, imgHeight = canvas.height * imgWidth / canvas.width;
       const image = canvas.toDataURL('image/png');
-      let heightLeft = imgHeight, position = 10;
-      pdf.addImage(image, 'PNG', 10, position, imgWidth, imgHeight);
-      heightLeft -= pageHeight;
-      while (heightLeft > 0) { pdf.addPage(); position = heightLeft - imgHeight + 10; pdf.addImage(image, 'PNG', 10, position, imgWidth, imgHeight); heightLeft -= pageHeight; }
+      const imgWidth = pageWidth, imgHeight = canvas.height * imgWidth / canvas.width;
+      const usablePixelHeight = Math.floor(canvas.width * pageHeight / pageWidth);
+      let offset = 0;
+      while (offset < canvas.height) {
+        if (offset > 0) pdf.addPage();
+        const sliceHeight = Math.min(usablePixelHeight, canvas.height - offset);
+        const pageCanvas = document.createElement('canvas');
+        pageCanvas.width = canvas.width; pageCanvas.height = sliceHeight;
+        const ctx = pageCanvas.getContext('2d');
+        if (!ctx) throw new Error('Không tạo được canvas để chia trang PDF');
+        ctx.drawImage(canvas, 0, offset, canvas.width, sliceHeight, 0, 0, canvas.width, sliceHeight);
+        const pageImage = pageCanvas.toDataURL('image/png');
+        const pageImgHeight = sliceHeight * pageWidth / canvas.width;
+        pdf.addImage(pageImage, 'PNG', 10, 10, pageWidth, pageImgHeight);
+        offset += sliceHeight;
+      }
       const clean = String(previewPayslip.HoTen || 'NhanVien').replace(/[\\/:*?"<>|]/g, '_').trim();
       pdf.save('Phieu-luong-' + clean + '-' + String(previewPayslip.Thang || '').replace('/', '-') + '.pdf');
     } catch (error) {
@@ -863,8 +874,8 @@ export const PayrollManagement: React.FC<PayrollManagementProps> = ({
       )}
       {/* Modal: Detailed Luxury Payslip View & Print */}
       {previewPayslip && (
-        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/60 backdrop-blur-sm p-2 sm:p-4 animate-fade-in">
-          <div className="w-full max-w-xl bg-white rounded-t-2xl sm:rounded-2xl shadow-2xl border border-[#E7DFD5] overflow-hidden flex flex-col max-h-[calc(100dvh-1rem)] sm:max-h-[95vh]">
+        <div className="fixed inset-0 z-[100] flex items-stretch justify-center bg-white animate-fade-in">
+          <div className="w-full h-[100dvh] max-w-none bg-white shadow-2xl overflow-hidden flex flex-col min-h-0 rounded-none">
             <div className="flex items-center justify-between px-4 sm:px-6 py-3 sm:py-4 border-b border-[#E7DFD5] bg-[#FAF8F5] print:hidden shrink-0">
               <span className="text-xs font-bold text-stone-600 uppercase tracking-wider">
                 PHIẾU LƯƠNG NHÂN SỰ
