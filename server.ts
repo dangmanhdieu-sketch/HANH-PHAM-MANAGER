@@ -367,13 +367,13 @@ app.get('/api/nhanvien', authenticateToken, (req: AuthRequest, res: Response) =>
   const user = req.user!;
   // Non-admin can only see their own profile or public staff directory list (without salary)
   if (user.Quyen === 'Admin') {
-    const list = dbService.getNhanVienList().map(({ MatKhau, ...safe }) => safe);
+    const list = dbService.getNhanVienList().map(({ MatKhau, MatKhauHienThi, ...safe }) => safe);
     return res.json(list);
   } else {
     // Return staff directory list with public info + bank info for all staff
     const list = dbService.getNhanVienList().map((nv) => {
       if (nv.NhanVienID === user.NhanVienID) {
-        const { MatKhau, ...safe } = nv;
+        const { MatKhau, MatKhauHienThi, ...safe } = nv;
         return safe;
       }
       return {
@@ -385,11 +385,8 @@ app.get('/api/nhanvien', authenticateToken, (req: AuthRequest, res: Response) =>
         SDT: nv.SDT,
         Email: nv.Email,
         NgayVaoLam: nv.NgayVaoLam,
-        SoTaiKhoan: nv.SoTaiKhoan,
-        NganHang: nv.NganHang,
-        TenChuTaiKhoan: nv.TenChuTaiKhoan,
-        ChiNhanhNganHang: nv.ChiNhanhNganHang,
-        // Redacted for others (internal finance & auth)
+        // Bank details and financial/authentication fields are private and
+        // should not be exposed in the general staff directory.
         LuongCoBan: 0,
         Quyen: nv.Quyen,
       };
@@ -411,7 +408,7 @@ app.get('/api/nhanvien/:id', authenticateToken, (req: AuthRequest, res: Response
     return res.status(404).json({ error: 'Không tìm thấy nhân viên.' });
   }
 
-  const { MatKhau: _, ...safe } = nv;
+  const { MatKhau: _, MatKhauHienThi: __, ...safe } = nv;
   return res.json(safe);
 });
 
