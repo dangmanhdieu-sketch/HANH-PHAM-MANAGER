@@ -403,6 +403,27 @@ export const PayrollManagement: React.FC<PayrollManagementProps> = ({
         </section>
       )}
 
+      {/* Historical payroll period selector */}
+      <section className="rounded-2xl border border-[#E7DFD5] bg-white p-4 shadow-sm">
+        <label htmlFor="payroll-history-month" className="mb-2 block text-xs font-bold uppercase tracking-wide text-stone-600">Chọn tháng bảng lương để xem / in</label>
+        <select
+          id="payroll-history-month"
+          value={selectedMonth}
+          onChange={(e) => { setSelectedMonth(e.target.value); setSelectedPayrollEmployeeId(null); setSelectedStaffId('ALL'); }}
+          className="w-full rounded-xl border border-[#E7DFD5] bg-white px-3 py-3 text-sm font-semibold text-stone-800 sm:max-w-xs"
+        >
+          {[...new Set(payrollList.map((item) => item.Thang).filter(Boolean))]
+            .sort((a, b) => {
+              const [am, ay] = String(a).split('/').map(Number);
+              const [bm, by] = String(b).split('/').map(Number);
+              return (by * 12 + bm) - (ay * 12 + am);
+            })
+            .map((month) => <option key={month} value={month}>{month}</option>)}
+          {!payrollList.some((item) => item.Thang === selectedMonth) && <option value={selectedMonth}>{selectedMonth} (kỳ đã chọn)</option>}
+        </select>
+        <p className="mt-2 text-[11px] text-stone-500">Chọn kỳ đã lưu trước đây để mở phiếu lương và in / lưu PDF, không tạo hoặc sửa dữ liệu lương.</p>
+      </section>
+
       {/* Payroll employee list and selected employee detail */}
       <section className="overflow-hidden rounded-2xl border border-[#E7DFD5] bg-white shadow-sm">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#E7DFD5] px-4 py-3">
