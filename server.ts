@@ -93,6 +93,33 @@ app.use('/api', async (_req: Request, _res: Response, next: NextFunction) => {
   }
 });
 
+// Retry only transient Firestore/backend failures. Persistence operations use stable IDs,
+// so bounded retries do not create duplicate records.
+function isTransientPersistenceError(error: any): boolean {
+  const code = String(error?.code || error?.message || '').toLowerCase();
+  return /unavailable|deadline-exceeded|deadline exceeded|timeout|timed out|aborted|resource-exhausted|connection reset|econnreset|etimedout|temporarily unavailable/.test(code);
+}
+
+async function persistMutationWithRetry(): Promise<void> {
+  const delays = [250, 750];
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      await dbService.saveAndVerify();
+      if (attempt > 1) console.info('[API] Firestore persistence recovered after retry:', { attempt });
+      return;
+    } catch (error: any) {
+      const transient = isTransientPersistenceError(error);
+      if (attempt >= 3 || !transient) {
+        console.error('[API] Firestore persistence retry stopped:', { attempt, transient, error: error?.message || error });
+        throw error;
+      }
+      const delayMs = delays[attempt - 1] || 750;
+      console.warn('[API] Transient Firestore persistence error; retrying:', { attempt, delayMs, error: error?.message || error });
+      await new Promise((resolve) => setTimeout(resolve, delayMs));
+    }
+  }
+}
+
 // Persistence barrier for every API mutation.
 // Routes may update in-memory data and call save() without awaiting Firestore.
 // Delay every successful mutation response until all Firestore tables have been
@@ -114,7 +141,7 @@ app.use('/api', (req: Request, res: Response, next: NextFunction) => {
     }
 
     persistenceStarted = true;
-    void dbService.saveAndVerify()
+    void persistMutationWithRetry()
       .then(() => {
         console.info('[PERF] api-mutation-response', {
           method: req.method,
