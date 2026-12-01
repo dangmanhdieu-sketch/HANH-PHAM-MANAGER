@@ -123,8 +123,8 @@ export const AuditAndAutomation: React.FC<AuditAndAutomationProps> = ({ onRefres
     const file = input.files?.[0];
     if (!file) return;
     // Avoid accidental memory exhaustion on mobile Safari from oversized files.
-    if (file.size > 50 * 1024 * 1024) {
-      alert('File backup quá lớn (tối đa 50 MB). Hãy kiểm tra file hoặc thử trên máy tính.');
+    if (file.size > 180 * 1024 * 1024) {
+      alert('File backup vượt giới hạn 180 MB của ứng dụng. Hãy kiểm tra file backup.');
       input.value = '';
       return;
     }
