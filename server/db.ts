@@ -757,7 +757,8 @@ class DatabaseService {
               const page = await query.get();
               if (page.empty) break;
               for (const doc of page.docs) {
-                const record = restoreFirestoreValue(doc.data()?.record) as HoaHong | undefined;
+                const storedRecord = doc.data()?.record;
+                const record = restoreFirestoreValue(typeof storedRecord === 'string' ? JSON.parse(storedRecord) : storedRecord) as HoaHong | undefined;
                 if (!record || String(record.HoaHongID || '') !== doc.id) {
                   throw new Error(`[Firebase] Invalid hoaHongRecords document ${doc.id}; refusing to show incomplete commission data.`);
                 }
@@ -931,7 +932,7 @@ class DatabaseService {
         await this.assertFirestoreWriterLease(transaction);
         for (const [id, record] of slice) {
           transaction.set(recordsRef.doc(id), {
-            record: sanitizeFirestoreValue(record),
+            record: JSON.stringify(sanitizeFirestoreValue(record)),
             updatedAt: new Date().toISOString(),
           }, { merge: false });
         }
@@ -945,7 +946,8 @@ class DatabaseService {
     }
     for (const doc of verify.docs) {
       const expected = legacyById.get(doc.id);
-      const actual = restoreFirestoreValue(doc.data()?.record);
+      const storedActual = doc.data()?.record;
+      const actual = restoreFirestoreValue(typeof storedActual === 'string' ? JSON.parse(storedActual) : storedActual);
       if (!expected || JSON.stringify(actual) !== JSON.stringify(expected)) {
         throw new Error(`[Firebase] HOAHONG migration content verification failed for ${doc.id}. Legacy table remains authoritative.`);
       }
@@ -1002,7 +1004,7 @@ class DatabaseService {
           const ref = recordsRef.doc(item.id);
           if (item.record) {
             transaction.set(ref, {
-              record: sanitizeFirestoreValue(item.record),
+              record: JSON.stringify(sanitizeFirestoreValue(item.record)),
               updatedAt: new Date().toISOString(),
             }, { merge: false });
           } else {
@@ -1044,7 +1046,8 @@ class DatabaseService {
         byId.delete(doc.id);
         continue;
       }
-      const record = restoreFirestoreValue(payload.record) as HoaHong | undefined;
+      const storedRecord = payload.record;
+      const record = restoreFirestoreValue(typeof storedRecord === 'string' ? JSON.parse(storedRecord) : storedRecord) as HoaHong | undefined;
       if (!record || String(record.HoaHongID || '') !== doc.id) {
         throw new Error(`[Firebase] Invalid HOAHONG mutation delta ${doc.id}; refusing unsafe startup.`);
       }
@@ -1079,7 +1082,7 @@ class DatabaseService {
           if (item.deleted) {
             transaction.set(ref, { deleted: true, updatedAt }, { merge: false });
           } else {
-            transaction.set(ref, { deleted: false, record: sanitizeFirestoreValue(item.record), updatedAt }, { merge: false });
+            transaction.set(ref, { deleted: false, record: JSON.stringify(sanitizeFirestoreValue(item.record)), updatedAt }, { merge: false });
           }
         }
       });
