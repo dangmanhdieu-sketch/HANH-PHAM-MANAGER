@@ -66,10 +66,19 @@ async function request<T>(
     headers.set('Authorization', `Bearer ${token}`);
   }
 
-  const res = await fetch(path, {
-    ...options,
-    headers,
-  });
+  let res: Response;
+  try {
+    res = await fetch(path, {
+      ...options,
+      headers,
+    });
+  } catch (networkError: any) {
+    const message = networkError?.message || '';
+    if (message === 'Load failed' || message === 'Failed to fetch' || message.includes('NetworkError')) {
+      throw new Error('Không kết nối được máy chủ. Có thể mạng yếu, máy chủ đang khởi động hoặc request bị ngắt. Vui lòng thử lại khi mạng ổn định.');
+    }
+    throw networkError;
+  }
 
   if (res.status === 401) {
     authStorage.clear();
