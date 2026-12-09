@@ -46,54 +46,57 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
   return (
     <div className="hp-employee-dashboard space-y-6 animate-fade-in pb-12">
       {/* Welcome Banner */}
-      <div className="bg-gradient-to-r from-stone-900 via-stone-800 to-stone-900 text-white p-6 sm:p-8 rounded-3xl border border-[#c5a059]/40 shadow-xl relative overflow-hidden">
-        <div className="relative z-10 flex flex-col md:flex-row md:items-center md:justify-between gap-6">
-          <div className="flex items-center gap-4">
+      <div
+        className="rounded-2xl border border-[#e8d9bf] shadow-sm relative overflow-hidden"
+        style={{ background: 'radial-gradient(ellipse at 100% 0%,rgba(221,190,145,.28),transparent 55%), linear-gradient(135deg,#fffdf9 0%,#f7eddf 100%)' }}
+      >
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 p-5 sm:p-6">
+          <div className="flex items-center gap-3.5">
             <img
               src={currentUser.AnhNhanVien || 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=200&q=80'}
               alt={currentUser.HoTen}
-              className="w-16 h-16 sm:w-20 sm:h-20 rounded-2xl object-cover border-2 border-[#dfc79f] shadow-md"
+              className="w-14 h-14 sm:w-16 sm:h-16 rounded-2xl object-cover border-2 border-[#dfc79f] shadow-sm shrink-0"
             />
-            <div>
-              <div className="flex items-center gap-2">
-                <span className="text-xs uppercase font-bold tracking-widest text-[#dfc79f] flex items-center gap-1 font-mono">
-                  <Sparkles className="w-3.5 h-3.5 text-[#c5a059]" />
+            <div className="min-w-0">
+              <div className="flex items-center gap-2 flex-wrap">
+                <span className="text-[9px] uppercase font-bold tracking-[0.18em] text-[#a97d3e] flex items-center gap-1">
+                  <Sparkles className="w-3 h-3" />
                   HẠNH PHẠM MANAGER
                 </span>
-                <span className="text-[10px] px-2 py-0.5 rounded-full bg-white/10 text-stone-300 font-medium">
+                <span className="text-[9px] px-1.5 py-0.5 rounded-full bg-[#f5ead8] text-[#8b642c] border border-[#dfc79f]/60 font-semibold">
                   {currentUser.NhanVienID}
                 </span>
               </div>
-              <h1 className="text-2xl sm:text-3xl font-bold font-bridal text-white mt-1">
-                Xin chào, {currentUser.HoTen} ✨
+              <h1 className="text-xl sm:text-2xl font-bold font-bridal text-stone-900 mt-0.5 leading-tight">
+                Xin chào, {currentUser.HoTen}
               </h1>
-              <p className="text-xs text-stone-300 mt-0.5">
+              <p className="text-[11px] text-stone-500 mt-0.5">
                 {currentUser.ChucVu}
               </p>
             </div>
           </div>
 
           {/* Quick Attendance State Indicator */}
-          <div className="bg-white/10 backdrop-blur-md px-5 py-3 rounded-2xl border border-white/15 flex items-center gap-3">
+          <div className="bg-white/70 backdrop-blur-sm px-4 py-2.5 rounded-xl border border-[#e8d9bf] flex items-center gap-3 sm:shrink-0">
             <div
-              className={`w-3.5 h-3.5 rounded-full ${
+              className={`w-2.5 h-2.5 rounded-full shrink-0 ${
                 isCheckedOut
                   ? 'bg-blue-400'
                   : isCheckedIn
                   ? 'bg-emerald-400 animate-pulse'
                   : 'bg-amber-400'
               }`}
-            ></div>
-            <div>
-              <p className="text-[10px] uppercase font-bold text-stone-300 tracking-wider">
+            />
+            <div className="min-w-0">
+              <p className="text-[9px] uppercase font-bold text-stone-400 tracking-wider">
                 Trạng thái hôm nay
               </p>
-              <p className="text-xs font-bold text-white mt-0.5">
+              <p className="text-xs font-semibold text-stone-700 mt-0.5 truncate">
                 {isCheckedOut
-                  ? `Đã Check-out (${todayRecord?.CheckOut} - ${todayRecord?.SoGioLam}h)`
+                  ? `Đã check-out · ${todayRecord?.SoGioLam}h`
                   : isCheckedIn
-                  ? `Đang làm việc (Vào lúc ${todayRecord?.CheckIn})`
-                  : 'Chưa Check-in hôm nay'}
+                  ? `Đang làm việc · Vào lúc ${todayRecord?.CheckIn}`
+                  : 'Chưa check-in hôm nay'}
               </p>
             </div>
           </div>
