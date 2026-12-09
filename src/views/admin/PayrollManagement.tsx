@@ -460,6 +460,69 @@ export const PayrollManagement: React.FC<PayrollManagementProps> = ({
     }
   };
 
+  const downloadPayslipDirect = async (l: Luong) => {
+    try {
+      const { jsPDF } = await import('jspdf');
+      const { default: autoTable } = await import('jspdf-autotable');
+      const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+      const gold = [181, 136, 64] as [number, number, number];
+      const dark = [30, 20, 10] as [number, number, number];
+      const light = [250, 248, 245] as [number, number, number];
+
+      doc.setFillColor(...gold);
+      doc.rect(0, 0, 210, 32, 'F');
+      doc.setTextColor(255, 255, 255);
+      doc.setFontSize(14);
+      doc.setFont('helvetica', 'bold');
+      doc.text('PHIEU BAO LUONG', 105, 12, { align: 'center' });
+      doc.setFontSize(10);
+      doc.setFont('helvetica', 'normal');
+      doc.text(`Thang: ${l.Thang}`, 105, 20, { align: 'center' });
+      doc.setFontSize(9);
+      doc.text('HANH PHAM BRIDAL', 105, 27, { align: 'center' });
+
+      doc.setTextColor(...dark);
+      doc.setFontSize(11);
+      doc.setFont('helvetica', 'bold');
+      doc.text(l.HoTen, 14, 42);
+      doc.setFontSize(9);
+      doc.setFont('helvetica', 'normal');
+      doc.setTextColor(100, 90, 80);
+      doc.text(`Ma NV: ${l.NhanVienID}  |  So ngay cong: ${l.SoNgayCong}  |  Trang thai: ${l.TrangThai}`, 14, 49);
+
+      autoTable(doc, {
+        startY: 56,
+        head: [['Khoan muc', 'So tien (VND)']],
+        body: [
+          ['Luong co ban', l.LuongCoBan.toLocaleString('vi-VN') + ' d'],
+          ['Phu cap', '+' + l.PhuCap.toLocaleString('vi-VN') + ' d'],
+          ['Thuong', '+' + l.Thuong.toLocaleString('vi-VN') + ' d'],
+          ['Hoa hong', '+' + l.HoaHong.toLocaleString('vi-VN') + ' d'],
+          ['Phat', '-' + l.Phat.toLocaleString('vi-VN') + ' d'],
+          ['Tam ung', '-' + l.TamUng.toLocaleString('vi-VN') + ' d'],
+        ],
+        foot: [['THUC LANH', l.ThucLanh.toLocaleString('vi-VN') + ' VND']],
+        headStyles: { fillColor: gold, textColor: [255, 255, 255], fontStyle: 'bold', fontSize: 9 },
+        footStyles: { fillColor: dark, textColor: [255, 255, 255], fontStyle: 'bold', fontSize: 10 },
+        bodyStyles: { fontSize: 9 },
+        alternateRowStyles: { fillColor: light },
+        columnStyles: { 1: { halign: 'right' } },
+        margin: { left: 14, right: 14 },
+      });
+
+      const finalY = (doc as unknown as { lastAutoTable: { finalY: number } }).lastAutoTable?.finalY ?? 150;
+      doc.setFontSize(8);
+      doc.setTextColor(150, 130, 100);
+      doc.text('Duoc tao boi he thong HANH PHAM MANAGER', 105, finalY + 12, { align: 'center' });
+
+      const clean = String(l.HoTen || 'NhanVien').replace(/[\\/:*?"<>|]/g, '_').trim();
+      doc.save(`Phieu-luong-${clean}-${String(l.Thang).replace('/', '-')}.pdf`);
+    } catch (err) {
+      console.error('Direct PDF export error:', err);
+      alert('Không thể tạo PDF. Vui lòng thử lại.');
+    }
+  };
+
   // Preview computed ThucLanh in edit form
   const computedNet =
     Number(editForm.LuongCoBan) +
@@ -646,9 +709,18 @@ export const PayrollManagement: React.FC<PayrollManagementProps> = ({
                           type="button"
                           onClick={() => setPreviewPayslip(l)}
                           className="p-1.5 text-stone-500 hover:text-stone-900 hover:bg-stone-100 rounded-lg transition"
-                          title="Xem & in phiếu lương"
+                          title="Xem phiếu lương"
                         >
                           <FileText className="w-4 h-4" />
+                        </button>
+                        {/* Direct PDF download */}
+                        <button
+                          type="button"
+                          onClick={() => void downloadPayslipDirect(l)}
+                          className="p-1.5 text-[#a97d3e] hover:text-[#7a5a28] hover:bg-amber-50 rounded-lg transition"
+                          title="Tải PDF phiếu lương"
+                        >
+                          <Download className="w-4 h-4" />
                         </button>
 
                         {/* If Chờ duyệt: Can edit & approve */}
@@ -729,7 +801,7 @@ export const PayrollManagement: React.FC<PayrollManagementProps> = ({
         {filteredList.length === 0 ? <div className="p-6 text-center text-sm text-stone-400">Không tìm thấy bảng lương nào trong kỳ này.</div> : filteredList.map((l) => <article key={l.LuongID} className="space-y-3 p-4">
           <div className="flex items-start justify-between gap-3"><div><p className="font-bold text-stone-900">{l.HoTen}</p><p className="mt-0.5 text-[11px] text-stone-500">{l.NhanVienID} · {l.Thang} · {l.SoNgayCong} công</p></div><span className={"shrink-0 rounded-full px-2.5 py-1 text-[10px] font-bold " + (l.TrangThai === "Chờ duyệt" ? "bg-amber-50 text-amber-700" : l.TrangThai === "Đã duyệt" ? "bg-blue-50 text-blue-700" : "bg-emerald-50 text-emerald-700")}>{l.TrangThai}</span></div>
           <div className="grid grid-cols-2 gap-x-4 gap-y-2 rounded-xl bg-stone-50 p-3 text-xs"><div><span className="text-stone-500">Lương cơ bản</span><p className="mt-0.5 font-semibold">{formatMoney(l.LuongCoBan)}</p></div><div><span className="text-stone-500">Hoa hồng</span><p className="mt-0.5 font-semibold text-[#a97d3e]">{formatMoney(l.HoaHong)}</p></div><div><span className="text-stone-500">Phụ cấp + thưởng</span><p className="mt-0.5 font-semibold text-emerald-700">{formatMoney(l.PhuCap + l.Thuong)}</p></div><div><span className="text-stone-500">Phạt + tạm ứng</span><p className="mt-0.5 font-semibold text-rose-600">{formatMoney(l.Phat + l.TamUng)}</p></div></div>
-          <div className="flex items-center justify-between gap-2"><div><p className="text-[10px] font-semibold uppercase text-stone-500">Thực lãnh</p><p className="text-lg font-bold text-stone-900">{formatMoney(l.ThucLanh)}</p></div><div className="flex flex-wrap justify-end gap-1.5"><button type="button" onClick={() => setPreviewPayslip(l)} className="rounded-lg border border-stone-200 p-2 text-stone-600" title="Xem phiếu lương"><FileText className="h-4 w-4"/></button>{l.TrangThai === "Chờ duyệt" && <><button type="button" onClick={() => openEditModal(l)} className="rounded-lg border border-stone-200 p-2 text-stone-600" title="Chỉnh sửa"><Edit2 className="h-4 w-4"/></button><button type="button" onClick={() => setApprovingLuong(l)} className="rounded-lg bg-stone-900 px-3 py-2 text-xs font-bold text-white">Duyệt</button></>}{l.TrangThai === "Đã duyệt" && <button type="button" onClick={() => setPayingLuong(l)} className="rounded-lg bg-emerald-600 px-3 py-2 text-xs font-bold text-white">Đã thanh toán</button>}{l.TrangThai !== "Đã thanh toán" && l.TrangThai !== "Chờ duyệt" && <button type="button" onClick={() => openEditModal(l)} className="rounded-lg border border-stone-200 p-2 text-stone-600"><Edit2 className="h-4 w-4"/></button>}<button type="button" onClick={() => void handleDeleteLuong(l)} disabled={l.TrangThai !== "Chờ duyệt"} className="rounded-lg border border-rose-100 p-2 text-rose-600 disabled:opacity-30" title="Xóa phiếu"><Trash2 className="h-4 w-4"/></button></div></div>
+          <div className="flex items-center justify-between gap-2"><div><p className="text-[10px] font-semibold uppercase text-stone-500">Thực lãnh</p><p className="text-lg font-bold text-stone-900">{formatMoney(l.ThucLanh)}</p></div><div className="flex flex-wrap justify-end gap-1.5"><button type="button" onClick={() => setPreviewPayslip(l)} className="rounded-lg border border-stone-200 p-2 text-stone-600" title="Xem phiếu lương"><FileText className="h-4 w-4"/></button><button type="button" onClick={() => void downloadPayslipDirect(l)} className="rounded-lg border border-amber-200 p-2 text-[#a97d3e]" title="Tải PDF phiếu lương"><Download className="h-4 w-4"/></button>{l.TrangThai === "Chờ duyệt" && <><button type="button" onClick={() => openEditModal(l)} className="rounded-lg border border-stone-200 p-2 text-stone-600" title="Chỉnh sửa"><Edit2 className="h-4 w-4"/></button><button type="button" onClick={() => setApprovingLuong(l)} className="rounded-lg bg-stone-900 px-3 py-2 text-xs font-bold text-white">Duyệt</button></>}{l.TrangThai === "Đã duyệt" && <button type="button" onClick={() => setPayingLuong(l)} className="rounded-lg bg-emerald-600 px-3 py-2 text-xs font-bold text-white">Đã thanh toán</button>}{l.TrangThai !== "Đã thanh toán" && l.TrangThai !== "Chờ duyệt" && <button type="button" onClick={() => openEditModal(l)} className="rounded-lg border border-stone-200 p-2 text-stone-600"><Edit2 className="h-4 w-4"/></button>}<button type="button" onClick={() => void handleDeleteLuong(l)} disabled={l.TrangThai !== "Chờ duyệt"} className="rounded-lg border border-rose-100 p-2 text-rose-600 disabled:opacity-30" title="Xóa phiếu"><Trash2 className="h-4 w-4"/></button></div></div>
         </article>)}
           </div>
           </>
