@@ -969,9 +969,9 @@ export const PayrollManagement: React.FC<PayrollManagementProps> = ({
       )}
       {/* Modal: Detailed Luxury Payslip View & Print */}
       {previewPayslip && (
-        <div className="fixed inset-0 z-[100] flex items-stretch justify-center bg-white animate-fade-in">
+        <div className="fixed inset-0 z-[200] flex items-stretch justify-center bg-white animate-fade-in">
           <div className="w-full h-[100dvh] max-w-none bg-white shadow-2xl overflow-hidden flex flex-col min-h-0 rounded-none">
-            <div className="flex items-center justify-between px-4 sm:px-6 py-3 sm:py-4 border-b border-[#E7DFD5] bg-[#FAF8F5] print:hidden shrink-0">
+            <div className="flex items-center justify-between px-4 sm:px-6 py-3 sm:py-4 border-b border-[#E7DFD5] bg-[#FAF8F5] print:hidden shrink-0" style={{ paddingTop: 'max(12px, env(safe-area-inset-top))' }}>
               <span className="text-xs font-bold text-stone-600 uppercase tracking-wider">
                 PHIẾU LƯƠNG NHÂN SỰ
               </span>
@@ -982,7 +982,16 @@ export const PayrollManagement: React.FC<PayrollManagementProps> = ({
                   className="flex items-center gap-1.5 px-3 py-1.5 border border-stone-300 hover:bg-white rounded-lg text-xs font-medium text-stone-700 transition"
                 >
                   <Printer className="w-3.5 h-3.5" />
-                  <span>TẢI PDF PHIẾU LƯƠNG</span>
+                  <span className="hidden sm:inline">TẢI PDF PHIẾU LƯƠNG</span>
+                  <span className="sm:hidden">Tải PDF</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPreviewPayslip(null)}
+                  className="w-9 h-9 flex items-center justify-center rounded-lg border border-stone-200 text-stone-500 hover:bg-stone-100 transition"
+                  aria-label="Đóng"
+                >
+                  <X className="w-4 h-4" />
                 </button>
               </div>
             </div>
