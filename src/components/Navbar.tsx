@@ -68,7 +68,7 @@ export const Navbar: React.FC<NavbarProps> = ({
     { id: 'dashboard', label: 'Tổng quan', shortLabel: 'Tổng quan', icon: BarChart3 },
     { id: 'nhanvien', label: 'Nhân viên', shortLabel: 'Nhân viên', icon: Users },
     { id: 'chamcong', label: 'Chấm công', shortLabel: 'Chấm công', icon: Clock },
-    { id: 'luong', label: 'Lương & Thu nhập', shortLabel: 'Lương & TN', icon: DollarSign },
+    { id: 'luong', label: 'Lương & Thu nhập', shortLabel: 'Lương', icon: DollarSign },
     { id: 'hopdong', label: 'Hợp đồng', shortLabel: 'Hợp đồng', icon: FileText },
     { id: 'congviec', label: 'Công việc', shortLabel: 'Công việc', icon: CheckSquare },
     { id: 'khovay', label: 'Kho váy & QR', shortLabel: 'Kho váy', icon: Shirt },
@@ -82,10 +82,10 @@ export const Navbar: React.FC<NavbarProps> = ({
   const employeeTabs = [
     { id: 'home', label: 'Trang chủ', shortLabel: 'Trang chủ', icon: BarChart3 },
     { id: 'congviec', label: 'Công việc', shortLabel: 'Công việc', icon: CheckSquare },
-    { id: 'profile_me', label: 'Thông tin cá nhân', shortLabel: 'Thông tin cá nhân', icon: User },
+    { id: 'profile_me', label: 'Thông tin cá nhân', shortLabel: 'Thông tin', icon: User },
     { id: 'chamcong_me', label: 'Chấm công', shortLabel: 'Chấm công', icon: Clock },
     { id: 'nghiphep_me', label: 'Xin nghỉ phép', shortLabel: 'Nghỉ phép', icon: FileText },
-    { id: 'luong_me', label: 'Lương & Thu nhập', shortLabel: 'Lương & TN', icon: DollarSign },
+    { id: 'luong_me', label: 'Lương & Thu nhập', shortLabel: 'Lương', icon: DollarSign },
     { id: 'hoahong_me', label: 'Hoa hồng', shortLabel: 'Hoa hồng', icon: Award },
     { id: 'danhba_me', label: 'Danh bạ nhân viên', shortLabel: 'Danh bạ', icon: Contact },
     { id: 'thuchi_me', label: 'Thu chi của tôi', shortLabel: 'Thu chi', icon: Wallet },
@@ -381,7 +381,7 @@ export const Navbar: React.FC<NavbarProps> = ({
               const active = currentTab === tab.id;
               return <button key={tab.id} type="button" onClick={() => handleTabChange(tab.id)} className={active ? 'hp-bottom-item is-active' : 'hp-bottom-item'}>
                 <Icon className="w-5 h-5"/>
-                <span>{tab.label}</span>
+                <span>{tab.shortLabel}</span>
               </button>;
             })}
             <button type="button" onClick={() => { setMobileMenuOpen(true); setNotifDropdownOpen(false); }} className="hp-bottom-item">
