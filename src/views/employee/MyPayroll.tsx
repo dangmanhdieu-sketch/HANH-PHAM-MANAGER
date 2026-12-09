@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { DollarSign, Printer, CheckCircle, Clock, Sparkles, X, Shield } from 'lucide-react';
+import { DollarSign, Printer, CheckCircle, Clock, Sparkles, X, Shield, Download } from 'lucide-react';
 import type { Luong, NhanVien, TamUng } from '../../types';
 import { api } from '../../api';
 
@@ -18,6 +18,37 @@ export const MyPayroll: React.FC<MyPayrollProps> = ({ currentUser, payrollList, 
   const [advanceSaving, setAdvanceSaving] = useState(false);
   const [advances, setAdvances] = useState<TamUng[]>([]);
   const [advanceLoading, setAdvanceLoading] = useState(false);
+  const [pdfLoading, setPdfLoading] = useState(false);
+
+  const downloadPayslipPdf = async () => {
+    if (!selectedPayslip) return;
+    const el = document.getElementById('employee-payslip-area');
+    if (!el) return;
+    setPdfLoading(true);
+    try {
+      const html2canvas = (await import('html2canvas-pro')).default;
+      const { jsPDF } = await import('jspdf');
+      const canvas = await html2canvas(el, { scale: 2, useCORS: true, backgroundColor: '#ffffff' });
+      const imgData = canvas.toDataURL('image/png');
+      const imgAspect = canvas.height / canvas.width;
+      const pageW = 210;
+      const pageH = 297;
+      const usableW = pageW - 16;
+      const usableH = pageH - 16;
+      const imgRenderedH = usableW * imgAspect;
+      const pdf = imgRenderedH > usableH
+        ? new jsPDF({ orientation: 'portrait', unit: 'mm', format: [pageW, 16 + imgRenderedH] })
+        : new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+      pdf.addImage(imgData, 'PNG', 8, 8, usableW, usableW * imgAspect);
+      pdf.save(`phieu-luong-${selectedPayslip.HoTen.replace(/\s+/g, '-')}-${selectedPayslip.Thang}.pdf`);
+    } catch (err) {
+      console.error('PDF export error:', err);
+      alert('Không thể tạo PDF. Vui lòng thử lại.');
+    } finally {
+      setPdfLoading(false);
+    }
+  };
+
   const loadAdvances = async () => {
     setAdvanceLoading(true);
     try { setAdvances(await api.tamUng.getAll()); } catch (error) { console.error('Không tải được lịch sử ứng lương', error); }
@@ -97,7 +128,7 @@ export const MyPayroll: React.FC<MyPayrollProps> = ({ currentUser, payrollList, 
       ) : selectedPayslip ? (
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
           {/* Main Payslip Card */}
-          <div className="lg:col-span-2 bg-white rounded-3xl border border-[#E7DFD5] shadow-lg overflow-hidden p-6 sm:p-8 space-y-6">
+          <div id="employee-payslip-area" className="lg:col-span-2 bg-white rounded-3xl border border-[#E7DFD5] shadow-lg overflow-hidden p-6 sm:p-8 space-y-6">
             {/* Bridal Banner Header */}
             <div className="flex items-center justify-between pb-6 border-b border-stone-200">
               <div>
@@ -129,11 +160,16 @@ export const MyPayroll: React.FC<MyPayrollProps> = ({ currentUser, payrollList, 
                 </span>
                 <button
                   type="button"
-                  onClick={() => window.print()}
-                  className="flex items-center gap-1 text-[11px] text-stone-500 hover:text-stone-900 mt-1"
+                  onClick={() => void downloadPayslipPdf()}
+                  disabled={pdfLoading}
+                  className="flex items-center gap-1.5 mt-1 px-3 py-1.5 bg-stone-900 hover:bg-stone-800 disabled:opacity-60 text-white rounded-lg text-[11px] font-semibold transition"
                 >
-                  <Printer className="w-3.5 h-3.5" />
-                  <span>In phiếu</span>
+                  {pdfLoading ? (
+                    <span className="animate-spin w-3.5 h-3.5 border-2 border-white border-t-transparent rounded-full" />
+                  ) : (
+                    <Download className="w-3.5 h-3.5" />
+                  )}
+                  <span>{pdfLoading ? 'Đang tạo...' : 'Tải PDF'}</span>
                 </button>
               </div>
             </div>
