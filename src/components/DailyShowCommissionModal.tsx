@@ -14,6 +14,7 @@ import {
   User,
 } from 'lucide-react';
 import type { LoaiKhoanThuNhap, NhanVien } from '../types';
+import { readImageFileCompressed } from '../utils/image';
 
 interface DailyShowCommissionModalProps {
   isOpen: boolean;
@@ -107,13 +108,10 @@ export const DailyShowCommissionModal: React.FC<DailyShowCommissionModalProps> =
     const file = e.target.files?.[0];
     if (!file) return;
 
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === 'string') {
-        setAnhChungTu(reader.result);
-      }
-    };
-    reader.readAsDataURL(file);
+    // Receipts need to stay legible, so allow a larger size than portraits.
+    readImageFileCompressed(file, 1600, 0.82)
+      .then(setAnhChungTu)
+      .catch(() => alert('Không thể đọc ảnh. Vui lòng thử lại.'));
   };
 
   const handleSubmit = async (e: React.FormEvent) => {

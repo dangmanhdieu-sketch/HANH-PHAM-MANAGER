@@ -183,7 +183,8 @@ export const StaffManagement: React.FC<StaffManagementProps> = ({
 
   const handleOpenCredentialModal = (staff: NhanVien) => {
     setCredentialModalStaff(staff);
-    setCredentialPassword(staff.MatKhauHienThi || '123456');
+    // Passwords are stored only as hashes; an existing password cannot be shown.
+    setCredentialPassword('');
     setCopiedCredential(false);
   };
 
@@ -250,7 +251,7 @@ Mã nhân viên: ${credentialModalStaff.NhanVienID}
 THÔNG TIN ĐĂNG NHẬP:
 - Tên đăng nhập: ${credentialModalStaff.TenDangNhap || credentialModalStaff.NhanVienID.toLowerCase()}
 - Email liên hệ: ${credentialModalStaff.Email}
-- Mật khẩu: ${credentialPassword}
+- Mật khẩu: ${credentialPassword || '(mật khẩu bạn đang dùng; liên hệ Admin nếu cần đặt lại)'}
 - Quyền truy cập: ${credentialModalStaff.Quyen}
 
 ĐƯỜNG DẪN TRUY CẬP HỆ THỐNG:
@@ -964,7 +965,7 @@ HẠNH PHẠM MANAGER`;
                     </button>
                   </div>
                   <span className="font-mono font-bold text-[#f3dfa2] text-base tracking-wider select-all">
-                    {showPasswordInModal ? credentialPassword : '••••••••'}
+                    {credentialPassword ? (showPasswordInModal ? credentialPassword : '••••••••') : 'Đã ẩn để bảo mật. Sửa nhân viên và nhập mật khẩu mới nếu cần cấp lại.'}
                   </span>
                 </div>
 

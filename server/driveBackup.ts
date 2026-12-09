@@ -159,6 +159,9 @@ async function createBackup() {
   });
 }
 
+let consecutiveFailures = 0;
+let nextRetryAt = 0;
+
 export function startDailyDriveBackup() {
   if (timer) clearInterval(timer);
   console.info('[Drive Backup] Daily backup scheduler enabled at 02:15', TIME_ZONE);
@@ -168,15 +171,22 @@ export function startDailyDriveBackup() {
     const key = local.date;
     if (!firstRunPending && (local.hour < DAILY_HOUR || (local.hour === DAILY_HOUR && local.minute < DAILY_MINUTE))) return;
     if (lastAttemptKey === key) return;
+    if (Date.now() < nextRetryAt) return;
     running = true;
     lastAttemptKey = key;
     try {
       await createBackup();
       firstRunPending = false;
+      consecutiveFailures = 0;
+      nextRetryAt = 0;
     } catch (error: any) {
-      // Permit retry on the next scheduler tick after transient API/network errors.
+      // Retry with exponential backoff (2, 4, 8 ... up to 60 minutes) so a
+      // missing setting does not flood the logs every minute.
       lastAttemptKey = '';
-      console.error('[Drive Backup] Daily backup failed; will retry:', error?.message || error);
+      consecutiveFailures += 1;
+      const delayMinutes = Math.min(60, 2 ** consecutiveFailures);
+      nextRetryAt = Date.now() + delayMinutes * 60_000;
+      console.error(`[Drive Backup] Daily backup failed (attempt ${consecutiveFailures}); next retry in ${delayMinutes} min:`, error?.message || error);
     } finally {
       running = false;
     }
