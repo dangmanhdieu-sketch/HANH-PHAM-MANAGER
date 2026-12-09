@@ -3,7 +3,7 @@ import QRCode from 'qrcode';
 import { Html5Qrcode } from 'html5-qrcode';
 import { api } from '../../api';
 import type { InventoryCategory, InventoryEvent, InventoryItem, InventoryStatus, QuanLyRecord } from '../../types';
-import { Camera, ChevronLeft, ChevronRight, Clock3, Package, QrCode, Search, Shirt, X, Images, UserRound, Sparkles, Trash2, Download } from 'lucide-react';
+import { Camera, ChevronLeft, ChevronRight, Clock3, Package, QrCode, Search, Shirt, X, Images, UserRound, Sparkles, Trash2, Download, Printer } from 'lucide-react';
 
 const CATEGORIES: InventoryCategory[] = ['Váy cưới', 'Vest', 'Áo dài', 'Phụ kiện'];
 const STATUSES: InventoryStatus[] = ['Có sẵn', 'Đang đặt', 'Đang thuê', 'Đang giặt', 'Đang sửa', 'Hư hỏng', 'Thanh lý'];
@@ -100,6 +100,39 @@ export const BridalInventory: React.FC = () => {
         setError('Đã tạo lệnh tải ảnh QR PNG. Kiểm tra thư mục Tải xuống của trình duyệt.');
       }
     } catch (error: any) { if (previewWindow && !previewWindow.closed) previewWindow.close(); setError(error?.message || 'Không tải được ảnh tem QR.'); }
+  };
+
+  const printQrThermal = async () => {
+    if (!selected) return;
+    try {
+      const qrDataUrl = await QRCode.toDataURL(selected.qrCode, { width: 400, margin: 1, errorCorrectionLevel: 'H', color: { dark: '#000000', light: '#FFFFFF' } });
+      const safeName = selected.name.replace(/[&<>"]/g, (c: string) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c] ?? c));
+      const win = window.open('', '_blank', 'width=320,height=480');
+      if (!win) { setError('Trình duyệt đang chặn cửa sổ in. Hãy cho phép cửa sổ bật lên rồi thử lại.'); return; }
+      win.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>In QR ${selected.qrCode}</title>
+<style>
+@page{size:58mm auto;margin:2mm 1mm}
+*{box-sizing:border-box}
+body{margin:0;padding:0;font-family:Arial,sans-serif;background:#fff;color:#000;text-align:center}
+.wrap{width:54mm;margin:0 auto;padding:1.5mm 0}
+.brand{font-size:5pt;letter-spacing:.5mm;font-weight:bold;margin-bottom:1mm;text-transform:uppercase}
+img{width:50mm;height:50mm;display:block;margin:0 auto}
+.code{font-size:9pt;font-weight:bold;letter-spacing:.3mm;margin:1.5mm 0 .5mm}
+.name{font-size:7pt;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:52mm}
+.meta{font-size:6pt;color:#444;margin-top:.5mm}
+</style>
+</head><body>
+<div class="wrap">
+<div class="brand">Hạnh Phạm Luxury Bridal</div>
+<img src="${qrDataUrl}" alt="QR">
+<div class="code">${selected.qrCode}</div>
+<div class="name">${safeName}</div>
+<div class="meta">${selected.category}${selected.size ? ' · ' + selected.size : ''}</div>
+</div>
+<script>window.onload=function(){setTimeout(function(){window.print();},400)}</script>
+</body></html>`);
+      win.document.close();
+    } catch (err: any) { setError(err?.message || 'Không in được mã QR.'); }
   };
 
   const load = useCallback(async (cursor?: string | null) => {
@@ -552,7 +585,7 @@ export const BridalInventory: React.FC = () => {
             {qrImage && <img src={qrImage} alt="Mã QR sản phẩm"/>}
             <div className="qr-print-code">{selected.qrCode}</div>
           </div>
-          <div className="space-y-3 text-center"><div className="rounded-xl border p-3"><p className="font-mono text-xs font-bold">{selected.qrCode}</p>{qrImage && <img src={qrImage} alt="QR sản phẩm" className="mx-auto mt-2 w-44"/>}<button type="button" onClick={()=>void downloadQrLabel()} className="mt-3 inline-flex w-full items-center justify-center gap-2 rounded-lg bg-stone-900 px-3 py-3 text-sm font-bold text-white"><Download size={16}/> Tải mã QR (PNG)</button><p className="mt-2 text-left text-xs text-stone-500">Không cần chọn khổ giấy. iPhone sẽ mở ảnh ở tab mới; nhấn giữ ảnh để lưu hoặc chia sẻ.</p></div><button onClick={()=>openEdit(selected)} className="w-full rounded-lg bg-stone-900 px-4 py-3 text-sm font-bold text-white">Chỉnh sửa sản phẩm</button><button disabled={deletingQr===selected.qrCode} onClick={()=>void deleteItem(selected)} className="inline-flex w-full items-center justify-center gap-2 rounded-lg border border-rose-200 px-4 py-3 text-sm font-bold text-rose-700 hover:bg-rose-50 disabled:opacity-40"><Trash2 size={16}/>{deletingQr===selected.qrCode?'Đang xóa...':'Xóa sản phẩm'}</button></div>
+          <div className="space-y-3 text-center"><div className="rounded-xl border p-3"><p className="font-mono text-xs font-bold">{selected.qrCode}</p>{qrImage && <img src={qrImage} alt="QR sản phẩm" className="mx-auto mt-2 w-44"/>}<button type="button" onClick={()=>void downloadQrLabel()} className="mt-3 inline-flex w-full items-center justify-center gap-2 rounded-lg bg-stone-900 px-3 py-3 text-sm font-bold text-white"><Download size={16}/> Tải mã QR (PNG)</button><button type="button" onClick={()=>void printQrThermal()} className="mt-2 inline-flex w-full items-center justify-center gap-2 rounded-lg border border-[#c5a059] bg-[#FBF7F0] px-3 py-3 text-sm font-bold text-[#7a5a28] hover:bg-[#f5eddf] transition"><Printer size={16}/> In QR (máy in nhiệt)</button><p className="mt-2 text-left text-xs text-stone-500">Nút In QR mở hộp thoại in — chọn máy in nhiệt Puty, khổ 58mm. Nút Tải PNG để lưu ảnh.</p></div><button onClick={()=>openEdit(selected)} className="w-full rounded-lg bg-stone-900 px-4 py-3 text-sm font-bold text-white">Chỉnh sửa sản phẩm</button><button disabled={deletingQr===selected.qrCode} onClick={()=>void deleteItem(selected)} className="inline-flex w-full items-center justify-center gap-2 rounded-lg border border-rose-200 px-4 py-3 text-sm font-bold text-rose-700 hover:bg-rose-50 disabled:opacity-40"><Trash2 size={16}/>{deletingQr===selected.qrCode?'Đang xóa...':'Xóa sản phẩm'}</button></div>
         </div>
         <div className="mt-5 border-t pt-4"><h3 className="mb-2 flex items-center gap-2 font-bold"><UserRound size={16}/> Lịch sử khách thử & chọn sản phẩm</h3>{historyLoading?<p className="text-sm text-stone-400">Đang tải lịch sử...</p>:tryOnHistory.length===0?<p className="text-sm text-stone-400">Chưa có khách nào được ghi nhận chọn sản phẩm này.</p>:tryOnHistory.map(record=>{const d=record.DuLieu||{};const p=(Array.isArray(d.SanPhamVay)?d.SanPhamVay:[]).find((x:any)=>String(x.MaQR||x.qrCode||'').toUpperCase()===selected.qrCode.toUpperCase());return <div key={record.QuanLyID} className="mb-3 rounded-xl border p-3 text-xs"><div className="flex flex-wrap justify-between gap-2"><b>{d.TenHopDong||d.KhachHang||d.TenCoDau||'Khách lẻ'} · {d.MaHopDong||'Không có mã HĐ'}</b><span className="text-stone-500">{d.NhanVienThu||'Chưa ghi nhân viên'}</span></div><p className="mt-1 text-stone-600">Nhà gái: {d.NgayLayVayNhaGai||'—'} · Nhà trai: {d.NgayLayVayNhaTrai||'—'}</p><p className="mt-1 text-stone-600">Sản phẩm: {p?.TenSanPham||selected.name} · {p?.DanhMuc||selected.category}</p><p className="mt-1 text-stone-500">Ngày ghi nhận: {d.TaoLuc?new Date(d.TaoLuc).toLocaleString('vi-VN'):'—'}</p></div>})}</div><div className="mt-5 border-t pt-4"><h3 className="mb-2 flex items-center gap-2 font-bold"><Clock3 size={16}/> Nhật ký kho & thay đổi</h3>{history.length===0?<p className="text-sm text-stone-400">Chưa có lịch sử thao tác.</p>:history.map(row=><div key={row.id} className="flex justify-between gap-3 border-b py-2 text-xs"><div><b>{row.action}</b><p className="text-stone-500">{row.note} · {row.performedBy}</p></div><time className="shrink-0 text-stone-400">{new Date(row.createdAt).toLocaleString('vi-VN')}</time></div>)}</div>
       </div></div>}
