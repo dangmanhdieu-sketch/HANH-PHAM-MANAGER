@@ -8,7 +8,7 @@ import { gzipSync } from 'node:zlib';
 import dotenv from 'dotenv';
 import { dbService } from './server/db.ts';
 import { inventoryService } from './server/inventory.ts';
-import { randomBytes, timingSafeEqual } from 'node:crypto';
+import { createHmac, hkdfSync, randomBytes, timingSafeEqual } from 'node:crypto';
 import { uploadInventoryImage, uploadAttendancePhoto, getAttendancePhotoDataUrl, createGoogleDriveAuthorizationUrl, exchangeGoogleDriveCode } from './server/drive.ts';
 import { automationManager } from './server/automation.ts';
 import { startDailyDriveBackup } from './server/driveBackup.ts';
@@ -37,9 +37,48 @@ function getAppTodayDate(): string {
   return `${get('year')}-${get('month')}-${get('day')}`;
 }
 
-// High payload limit for camera photo uploads in base64
-app.use(express.json({ limit: '200mb' }));
-app.use(express.urlencoded({ extended: true, limit: '200mb' }));
+// Render terminates TLS in front of the app; trust one proxy hop so req.ip
+// is the real client address (used by login throttling and audit logs).
+app.set('trust proxy', 1);
+app.disable('x-powered-by');
+
+// Baseline security headers for every response.
+app.use((_req: Request, res: Response, next: NextFunction) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  res.setHeader('Permissions-Policy', 'camera=(self), geolocation=(self), microphone=()');
+  if (process.env.NODE_ENV === 'production') {
+    res.setHeader('Strict-Transport-Security', 'max-age=15552000; includeSubDomains');
+  }
+  next();
+});
+
+// Request body limits. Only full-backup restore may be very large; everyday
+// requests (including base64 camera photos) stay at 25 MB so one oversized
+// request cannot exhaust server memory.
+const RESTORE_BODY_LIMIT = '200mb';
+const DEFAULT_BODY_LIMIT = '25mb';
+const restoreJsonParser = express.json({ limit: RESTORE_BODY_LIMIT });
+const defaultJsonParser = express.json({ limit: DEFAULT_BODY_LIMIT });
+app.use((req: Request, res: Response, next: NextFunction) => {
+  if (req.path === '/api/backup/restore') return restoreJsonParser(req, res, next);
+  return defaultJsonParser(req, res, next);
+});
+app.use(express.urlencoded({ extended: true, limit: DEFAULT_BODY_LIMIT }));
+
+// Health check for Render. Reports healthy only once Firestore data is loaded.
+app.get('/api/health', async (_req: Request, res: Response) => {
+  const timeout = new Promise<'timeout'>((resolve) => setTimeout(() => resolve('timeout'), 5000));
+  try {
+    const result = await Promise.race([dbService.waitUntilReady().then(() => 'ready' as const), timeout]);
+    res.setHeader('Cache-Control', 'no-store');
+    if (result !== 'ready') return res.status(503).json({ status: 'starting' });
+    return res.json({ status: 'ok', uptimeSeconds: Math.round(process.uptime()) });
+  } catch {
+    return res.status(503).json({ status: 'error' });
+  }
+});
 
 // Compress large JSON API responses for faster loading on mobile networks.
 // Node's built-in gzip avoids an extra runtime dependency. Mutations are still
@@ -181,26 +220,67 @@ app.use('/api', (req: Request, res: Response, next: NextFunction) => {
   next();
 });
 
-// Helper to create a simple signed token for session
+// Session tokens are HMAC-SHA256 signed so a client cannot forge or alter
+// its identity/role. The signing key comes from SESSION_SECRET when set;
+// otherwise it is derived (HKDF) from the Firebase service-account private key,
+// which is already a server-only secret on Render. Changing either key logs
+// everyone out, which is the intended way to revoke all sessions.
+const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+let sessionSigningKey: Buffer | null = null;
+function getSessionSigningKey(): Buffer {
+  if (sessionSigningKey) return sessionSigningKey;
+  const explicit = String(process.env.SESSION_SECRET || '');
+  if (explicit.length >= 32) {
+    sessionSigningKey = Buffer.from(explicit, 'utf8');
+    return sessionSigningKey;
+  }
+  let material = '';
+  try {
+    material = String(JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT_JSON || '{}')?.private_key || '');
+  } catch {
+    material = '';
+  }
+  if (material.length >= 32) {
+    sessionSigningKey = Buffer.from(hkdfSync('sha256', material, 'hanh-pham-manager', 'session-token-v2', 32));
+    return sessionSigningKey;
+  }
+  if (process.env.NODE_ENV === 'production') {
+    throw new Error('Thiếu SESSION_SECRET (>= 32 ký tự) hoặc FIREBASE_SERVICE_ACCOUNT_JSON để ký phiên đăng nhập.');
+  }
+  console.warn('[AUTH] No SESSION_SECRET configured; using an ephemeral development signing key.');
+  sessionSigningKey = randomBytes(32);
+  return sessionSigningKey;
+}
+
+function signSessionPayload(encodedPayload: string): string {
+  return createHmac('sha256', getSessionSigningKey()).update(`v2.${encodedPayload}`).digest('base64url');
+}
+
 function createToken(user: NhanVien): string {
   const payload = {
     id: user.NhanVienID,
     username: user.TenDangNhap,
     email: user.Email,
     role: user.Quyen,
-    exp: Date.now() + 7 * 24 * 60 * 60 * 1000, // 7 days
+    exp: Date.now() + SESSION_TTL_MS,
   };
-  return Buffer.from(JSON.stringify(payload)).toString('base64');
+  const encoded = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
+  return `v2.${encoded}.${signSessionPayload(encoded)}`;
 }
 
 function parseToken(tokenStr: string): { id: string; username?: string; email: string; role: string; exp: number } | null {
   try {
-    const raw = Buffer.from(tokenStr, 'base64').toString('utf-8');
-    const parsed = JSON.parse(raw);
-    if (parsed.exp && parsed.exp > Date.now()) {
-      return parsed;
-    }
-    return null;
+    const parts = String(tokenStr || '').split('.');
+    // Legacy unsigned tokens (plain base64 JSON) are rejected on purpose.
+    if (parts.length !== 3 || parts[0] !== 'v2') return null;
+    const [, encoded, signature] = parts;
+    const expected = Buffer.from(signSessionPayload(encoded), 'utf8');
+    const provided = Buffer.from(signature, 'utf8');
+    if (expected.length !== provided.length || !timingSafeEqual(expected, provided)) return null;
+    const parsed = JSON.parse(Buffer.from(encoded, 'base64url').toString('utf8'));
+    if (!parsed?.id || !parsed?.username) return null;
+    if (typeof parsed.exp !== 'number' || parsed.exp <= Date.now()) return null;
+    return parsed;
   } catch {
     return null;
   }
@@ -228,9 +308,7 @@ function authenticateToken(req: AuthRequest, res: Response, next: NextFunction) 
   // Looking up by NhanVienID alone can select another employee if legacy data
   // contains duplicated IDs, causing check-in and commission records to be
   // attributed to the first matching employee in the array.
-  const user = payload.username
-    ? dbService.findNhanVienByUsername(payload.username)
-    : dbService.findNhanVienById(payload.id);
+  const user = dbService.findNhanVienByUsername(payload.username!);
   const matchingEmployeeIds = dbService.getNhanVienList()
     .filter((employee) => employee.NhanVienID === payload.id).length;
 
@@ -264,11 +342,51 @@ function requireAdmin(req: AuthRequest, res: Response, next: NextFunction) {
 // 1. AUTHENTICATION ROUTES
 // ==========================================
 
+// Brute-force protection: after LOGIN_MAX_FAILURES wrong passwords for the
+// same account from the same IP within LOGIN_WINDOW_MS, block that pair for
+// LOGIN_LOCK_MS. Kept in memory (single Render instance).
+const LOGIN_MAX_FAILURES = 5;
+const LOGIN_WINDOW_MS = 15 * 60 * 1000;
+const LOGIN_LOCK_MS = 15 * 60 * 1000;
+const loginFailures = new Map<string, { count: number; firstAt: number; lockedUntil: number }>();
+function loginThrottleKey(req: Request, username: string): string {
+  return `${req.ip || 'unknown'}|${username.toLowerCase()}`;
+}
+function getLoginLockRemainingMs(key: string): number {
+  const entry = loginFailures.get(key);
+  if (!entry) return 0;
+  const now = Date.now();
+  if (entry.lockedUntil > now) return entry.lockedUntil - now;
+  if (now - entry.firstAt > LOGIN_WINDOW_MS) loginFailures.delete(key);
+  return 0;
+}
+function recordLoginFailure(key: string): void {
+  const now = Date.now();
+  const entry = loginFailures.get(key);
+  if (!entry || now - entry.firstAt > LOGIN_WINDOW_MS) {
+    loginFailures.set(key, { count: 1, firstAt: now, lockedUntil: 0 });
+  } else {
+    entry.count += 1;
+    if (entry.count >= LOGIN_MAX_FAILURES) entry.lockedUntil = now + LOGIN_LOCK_MS;
+  }
+  if (loginFailures.size > 5000) {
+    for (const [k, v] of loginFailures) if (v.lockedUntil < now && now - v.firstAt > LOGIN_WINDOW_MS) loginFailures.delete(k);
+  }
+}
+
 app.post('/api/auth/login', (req: Request, res: Response) => {
   try {
     // Hỗ trợ username là chính; email chỉ giữ tương thích với client cũ.
     const username = String(req.body?.username || req.body?.email || '').trim();
     const password = String(req.body?.password || '');
+    const throttleKey = loginThrottleKey(req, username);
+    const lockRemainingMs = getLoginLockRemainingMs(throttleKey);
+    if (lockRemainingMs > 0) {
+      res.setHeader('Retry-After', String(Math.ceil(lockRemainingMs / 1000)));
+      return res.status(429).json({
+        error: `Bạn đã nhập sai quá nhiều lần. Vui lòng thử lại sau ${Math.ceil(lockRemainingMs / 60000)} phút.`,
+      });
+    }
 
     if (!username || !password) {
       return res.status(400).json({
@@ -284,6 +402,7 @@ app.post('/api/auth/login', (req: Request, res: Response) => {
     }
 
     if (!user) {
+      recordLoginFailure(throttleKey);
       return res.status(401).json({
         error: 'Tên đăng nhập hoặc mật khẩu không chính xác.',
       });
@@ -300,11 +419,13 @@ app.post('/api/auth/login', (req: Request, res: Response) => {
     const isMatch = !!user.MatKhau && bcrypt.compareSync(password, user.MatKhau);
 
     if (!isMatch) {
+      recordLoginFailure(throttleKey);
       return res.status(401).json({
         error: 'Tên đăng nhập hoặc mật khẩu không chính xác.',
       });
     }
 
+    loginFailures.delete(throttleKey);
     const token = createToken(user);
     const { MatKhau: _, ...userSafe } = user;
 
@@ -2036,7 +2157,7 @@ app.get('/google-drive/callback', async (req: Request, res: Response) => {
 app.use((error: any, _req: Request, res: Response, next: NextFunction) => {
   if (error?.type === 'entity.too.large' || error?.name === 'PayloadTooLargeError' || error?.status === 413) {
     if (res.headersSent) return next(error);
-    return res.status(413).json({ error: 'File khôi phục vượt giới hạn 200 MB.', code: 'RESTORE_PAYLOAD_TOO_LARGE' });
+    return res.status(413).json({ error: 'Dữ liệu gửi lên quá lớn (giới hạn 25 MB, riêng khôi phục sao lưu 200 MB). Hãy chụp lại ảnh hoặc chọn file nhỏ hơn.', code: 'PAYLOAD_TOO_LARGE' });
   }
   return next(error);
 });
@@ -2061,8 +2182,13 @@ async function startServer() {
     });
     app.use(vite.middlewares);
   } else {
-    app.use(express.static(path.resolve(__dirname, 'dist')));
+    // Hashed build assets never change, so browsers may cache them for a year.
+    app.use('/assets', express.static(path.resolve(__dirname, 'dist', 'assets'), { immutable: true, maxAge: '1y', fallthrough: false }));
+    // index.html and other root files must always be revalidated so a new
+    // deploy is picked up immediately.
+    app.use(express.static(path.resolve(__dirname, 'dist'), { maxAge: 0, setHeaders: (res) => res.setHeader('Cache-Control', 'no-cache') }));
     app.get('*', (_req: Request, res: Response) => {
+      res.setHeader('Cache-Control', 'no-cache');
       res.sendFile(path.resolve(__dirname, 'dist', 'index.html'));
     });
   }

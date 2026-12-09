@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { Camera, MapPin, RefreshCw, CheckCircle, AlertTriangle, X, ShieldCheck } from 'lucide-react';
+import { readImageFileCompressed } from '../utils/image';
 
 interface CameraCaptureModalProps {
   isOpen: boolean;
@@ -234,9 +235,12 @@ export const CameraCaptureModal: React.FC<CameraCaptureModalProps> = ({
       return;
     }
 
+    // Attendance portraits do not need full sensor resolution; cap the longest
+    // side at 1024 px so check-in uploads stay small and fast on 4G.
+    const captureScale = Math.min(1, 1024 / Math.max(videoWidth, videoHeight));
     const canvas = document.createElement('canvas');
-    canvas.width = videoWidth;
-    canvas.height = videoHeight;
+    canvas.width = Math.max(1, Math.round(videoWidth * captureScale));
+    canvas.height = Math.max(1, Math.round(videoHeight * captureScale));
 
     const ctx = canvas.getContext('2d');
     if (!ctx) {
@@ -250,7 +254,7 @@ export const CameraCaptureModal: React.FC<CameraCaptureModalProps> = ({
     // normal (not reversed).
     ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
 
-    const base64 = canvas.toDataURL('image/jpeg', 0.88);
+    const base64 = canvas.toDataURL('image/jpeg', 0.8);
 
     setPhotoData(base64);
     stopCamera();
@@ -266,21 +270,15 @@ export const CameraCaptureModal: React.FC<CameraCaptureModalProps> = ({
       return;
     }
 
-    const reader = new FileReader();
-
-    reader.onload = () => {
-      if (typeof reader.result === 'string') {
-        // Uploaded images are kept in their original orientation.
-        setPhotoData(reader.result);
+    // Uploaded images keep their orientation and are downscaled before upload.
+    readImageFileCompressed(file, 1024, 0.8)
+      .then((dataUrl) => {
+        setPhotoData(dataUrl);
         stopCamera();
-      }
-    };
-
-    reader.onerror = () => {
-      alert('Không thể đọc ảnh. Vui lòng thử lại.');
-    };
-
-    reader.readAsDataURL(file);
+      })
+      .catch(() => {
+        alert('Không thể đọc ảnh. Vui lòng thử lại.');
+      });
 
     // Allow selecting the same image again later.
     e.target.value = '';

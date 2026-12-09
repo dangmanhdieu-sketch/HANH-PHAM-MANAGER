@@ -26,12 +26,12 @@ import { StaffDirectory } from './views/StaffDirectory';
 
 // Admin Views
 import { AdminDashboard } from './views/admin/AdminDashboard';
-import { StaffManagement } from './views/admin/StaffManagement';
-import { AttendanceManagement } from './views/admin/AttendanceManagement';
-import { PayrollManagement } from './views/admin/PayrollManagement';
-import { AuditAndAutomation } from './views/admin/AuditAndAutomation';
-import { BusinessModule } from './views/admin/BusinessModule';
-import { WorkHub } from './views/admin/WorkHub';
+const StaffManagement = React.lazy(() => import('./views/admin/StaffManagement').then((module) => ({ default: module.StaffManagement })));
+const AttendanceManagement = React.lazy(() => import('./views/admin/AttendanceManagement').then((module) => ({ default: module.AttendanceManagement })));
+const PayrollManagement = React.lazy(() => import('./views/admin/PayrollManagement').then((module) => ({ default: module.PayrollManagement })));
+const AuditAndAutomation = React.lazy(() => import('./views/admin/AuditAndAutomation').then((module) => ({ default: module.AuditAndAutomation })));
+const BusinessModule = React.lazy(() => import('./views/admin/BusinessModule').then((module) => ({ default: module.BusinessModule })));
+const WorkHub = React.lazy(() => import('./views/admin/WorkHub').then((module) => ({ default: module.WorkHub })));
 const BridalInventory = React.lazy(() => import('./views/admin/BridalInventory').then(module => ({ default: module.BridalInventory })));
 
 // Employee Views
@@ -521,6 +521,8 @@ function AppContent() {
 
       {/* Main Container */}
       <main className="flex-1 max-w-7xl w-full mx-auto px-3 sm:px-6 lg:px-8 pt-4 sm:pt-6 pb-24 lg:pb-12" style={{ background: "transparent", color: "#302419" }}>
+        {/* Admin-only screens are code-split so employees download a smaller app. */}
+        <React.Suspense fallback={<div className="rounded-2xl border border-[#E7DFD5] bg-white p-8 text-center text-sm text-stone-500">Đang tải...</div>}>
         {/* =========================================
             ADMIN VIEWS
            ========================================= */}
@@ -694,6 +696,7 @@ function AppContent() {
             )}
           </>
         )}
+      </React.Suspense>
       </main>
 
       {/* Ambient background glow if enabled in theme */}

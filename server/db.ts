@@ -456,8 +456,10 @@ class DatabaseService {
           nv.ChiNhanhNganHang = def.branch;
           hasMigration = true;
         }
-        if (!nv.MatKhauHienThi) {
-          nv.MatKhauHienThi = nv.Quyen === 'Admin' ? 'admin123' : '123456';
+        // Security migration: never keep plaintext passwords. Only the bcrypt
+        // hash in MatKhau is needed to log in.
+        if ((nv as any).MatKhauHienThi !== undefined) {
+          delete (nv as any).MatKhauHienThi;
           hasMigration = true;
         }
       });
@@ -1027,7 +1029,7 @@ class DatabaseService {
       }
       await this.firestore.runTransaction(async (transaction) => {
         await this.assertFirestoreWriterLease(transaction);
-        transaction.set(collection.doc(item.id), { deleted: false, chunked: true, chunkCount: parts.length, updatedAt: new Date().toISOString() }, { merge: false });
+        transaction.set(rootRef.collection('hoaHongMutations').doc(item.id), { deleted: false, chunked: true, chunkCount: parts.length, updatedAt: new Date().toISOString() }, { merge: false });
       });
     }
     for (const item of writes) {
@@ -1719,7 +1721,6 @@ class DatabaseService {
       AnhNhanVien: data.AnhNhanVien || 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=400&q=80',
       Quyen: data.Quyen || 'Nhân viên',
       MatKhau: hashedPassword,
-      MatKhauHienThi: password,
       SoTaiKhoan: data.SoTaiKhoan?.trim() || '',
       NganHang: data.NganHang?.trim() || 'Vietcombank',
       TenChuTaiKhoan: data.TenChuTaiKhoan?.trim() || (data.HoTen ? data.HoTen.toUpperCase() : ''),
@@ -1786,11 +1787,9 @@ class DatabaseService {
     }
 
     let hashedPassword = current.MatKhau;
-    let plainPassword = current.MatKhauHienThi;
     if (updates.MatKhau && updates.MatKhau.trim() !== '') {
       const salt = bcrypt.genSaltSync(10);
       hashedPassword = bcrypt.hashSync(updates.MatKhau.trim(), salt);
-      plainPassword = updates.MatKhau.trim();
     }
 
     const updated: NhanVien = {
@@ -1812,7 +1811,6 @@ class DatabaseService {
       TenChuTaiKhoan: updates.TenChuTaiKhoan !== undefined ? updates.TenChuTaiKhoan.trim() : current.TenChuTaiKhoan,
       ChiNhanhNganHang: updates.ChiNhanhNganHang !== undefined ? updates.ChiNhanhNganHang.trim() : current.ChiNhanhNganHang,
       MatKhau: hashedPassword,
-      MatKhauHienThi: plainPassword,
     };
 
     this.db.NHANVIEN[index] = updated;
