@@ -322,7 +322,7 @@ html[data-hp-mode="dark"]{color-scheme:light!important}
 }
 .hp-luxury-app main > .hp-employee-dashboard,
 .hp-luxury-app main > div { animation:hpFadeIn .35s ease both; }
-@keyframes hpFadeIn { from{opacity:.65;transform:translateY(5px)} to{opacity:1;transform:none} }
+@keyframes hpFadeIn { from{opacity:.65} to{opacity:1} }
 .hp-luxury-app .hp-mobile-tabbar { display:none; }
 .hp-mobile-bottom-inner { display:flex;align-items:stretch;justify-content:space-around;gap:3px;max-width:680px;margin:0 auto; }
 .hp-mobile-bottom-inner .hp-bottom-item { min-width:0;flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;padding:7px 4px;border-radius:13px;color:#75695d;font-size:10px;font-weight:600;line-height:1.1; }

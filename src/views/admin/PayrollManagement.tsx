@@ -305,33 +305,119 @@ export const PayrollManagement: React.FC<PayrollManagementProps> = ({
     .filter((item) => item.TrangThai === 'Chờ duyệt')
     .reduce((sum, item) => sum + Number(item.SoTien || 0), 0);
 
-  const exportMonthlyLedgerPdf = (staffId?: string) => {
+  const exportMonthlyLedgerPdf = async (staffId?: string) => {
     const staff = staffId ? staffList.find((item) => item.NhanVienID === staffId) : null;
     const commissions = monthCommissions.filter((item) => !staffId || item.NhanVienID === staffId);
     const advances = monthAdvances.filter((item) => !staffId || item.NhanVienID === staffId);
     const payrolls = filteredList.filter((item) => !staffId || item.NhanVienID === staffId);
-    const money = (value: number) => Number(value || 0).toLocaleString('vi-VN') + ' đ';
-    const esc = (value: unknown) => String(value ?? '').replace(/[&<>"]/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[char] || char));
-    const commissionRows = commissions.map((item) => '<tr><td>' + esc(item.Ngay) + '</td><td>' + esc(item.HoTen) + '</td><td>' + esc(item.LoaiKhoan || 'Hoa Hồng') + '</td><td>' + esc(item.NoiDung) + '</td><td class="num">' + money(item.SoTienHoaHong) + '</td><td>' + esc(item.TrangThai) + '</td></tr>').join('');
-    const advanceRows = advances.map((item) => '<tr><td>' + esc(item.Ngay) + '</td><td>' + esc(item.HoTen) + '</td><td>' + esc(item.LyDo || '') + '</td><td class="num">' + money(item.SoTien) + '</td><td>' + esc(item.TrangThai || 'Chờ duyệt') + '</td></tr>').join('');
-    const payrollRows = payrolls.map((item) => '<tr><td>' + esc(item.HoTen) + '</td><td>' + esc(item.Thang) + '</td><td class="num">' + money(item.HoaHong) + '</td><td class="num">' + money(item.TamUng) + '</td><td class="num">' + money(item.ThucLanh) + '</td><td>' + esc(item.TrangThai) + '</td></tr>').join('');
+    const money = (value: number) => Number(value || 0).toLocaleString('vi-VN') + ' d';
     const approvedCommission = commissions.filter((item) => item.TrangThai === 'Đã duyệt').reduce((sum, item) => sum + Number(item.SoTienHoaHong || 0), 0);
     const pendingCommission = commissions.filter((item) => item.TrangThai === 'Chờ duyệt').reduce((sum, item) => sum + Number(item.SoTienHoaHong || 0), 0);
     const approvedAdvance = advances.filter((item) => item.TrangThai === 'Đã duyệt').reduce((sum, item) => sum + Number(item.SoTien || 0), 0);
     const pendingAdvance = advances.filter((item) => item.TrangThai === 'Chờ duyệt').reduce((sum, item) => sum + Number(item.SoTien || 0), 0);
-    const doc = window.open('', '_blank');
-    if (!doc) { alert('Trình duyệt đang chặn cửa sổ báo cáo. Hãy cho phép cửa sổ bật lên rồi thử lại.'); return; }
-    const returnUrl = window.location.href;
-    const returnBar = '<div class="no-print toolbar"><button id="back-to-app">← QUAY LẠI ỨNG DỤNG</button><button onclick="window.print()">IN / LƯU PDF</button></div>';
-    doc.document.write('<!doctype html><html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Đối chiếu thu nhập ' + esc(selectedMonth) + '</title><style>body{font-family:Arial,sans-serif;color:#222;padding:28px;font-size:12px}.toolbar{position:sticky;top:0;display:flex;gap:10px;justify-content:space-between;background:#fff;padding:10px 0 16px;border-bottom:1px solid #ddd;margin-bottom:20px}.toolbar button{border:0;border-radius:8px;background:#292524;color:#fff;padding:12px 16px;font-weight:bold;font-size:12px}h1{font-size:20px;margin:0 0 6px}h2{font-size:14px;margin:24px 0 8px;color:#76562d}.muted{color:#666;margin-bottom:18px}.summary{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin:14px 0}.tile{border:1px solid #ddd;padding:10px;border-radius:6px}.tile b{display:block;margin-top:5px;font-size:14px}table{width:100%;border-collapse:collapse;margin:8px 0 16px}th,td{border:1px solid #ccc;padding:7px;text-align:left}th{background:#f5f1e9}.num{text-align:right;white-space:nowrap}.note{font-size:10px;color:#666;margin-top:18px}@media(max-width:600px){body{padding:14px}.summary{grid-template-columns:repeat(2,1fr)}.toolbar button{padding:11px 10px;font-size:11px}}@media print{body{padding:0}.no-print{display:none!important}}</style></head><body>' + returnBar + '<h1>HẠNH PHẠM LUXURY BRIDAL</h1><div class="muted">SỔ ĐỐI CHIẾU HOA HỒNG & TẠM ỨNG — Kỳ ' + esc(formatMonthLabel(selectedMonth)) + (staff ? ' — ' + esc(staff.HoTen) : ' — Toàn bộ nhân viên') + '</div><div class="summary"><div class="tile">Hoa hồng đã duyệt<b>' + money(approvedCommission) + '</b></div><div class="tile">Hoa hồng chờ duyệt<b>' + money(pendingCommission) + '</b></div><div class="tile">Tạm ứng đã duyệt<b>' + money(approvedAdvance) + '</b></div><div class="tile">Tạm ứng chờ duyệt<b>' + money(pendingAdvance) + '</b></div></div><h2>1. Chi tiết hoa hồng / tiền show</h2><table><thead><tr><th>Ngày</th><th>Nhân viên</th><th>Loại</th><th>Nội dung</th><th>Số tiền</th><th>Trạng thái</th></tr></thead><tbody>' + (commissionRows || '<tr><td colspan="6">Không có giao dịch</td></tr>') + '</tbody></table><h2>2. Chi tiết tạm ứng</h2><table><thead><tr><th>Ngày</th><th>Nhân viên</th><th>Lý do</th><th>Số tiền</th><th>Trạng thái</th></tr></thead><tbody>' + (advanceRows || '<tr><td colspan="5">Không có giao dịch</td></tr>') + '</tbody></table><h2>3. Đối chiếu bảng lương</h2><table><thead><tr><th>Nhân viên</th><th>Kỳ</th><th>Hoa hồng trên lương</th><th>Tạm ứng trên lương</th><th>Thực lãnh</th><th>Trạng thái</th></tr></thead><tbody>' + (payrollRows || '<tr><td colspan="6">Chưa có bảng lương kỳ này</td></tr>') + '</tbody></table><div class="note">Báo cáo được tạo từ dữ liệu hiện có trong ứng dụng. Chỉ khoản hoa hồng và tạm ứng đã duyệt được tính vào tổng đối chiếu; các khoản chờ duyệt được liệt kê riêng và chưa cộng/trừ vào lương. Ngày xuất: ' + new Date().toLocaleString('vi-VN') + '</div>' + '<script>document.getElementById("back-to-app").addEventListener("click",function(){try{if(window.opener&&!window.opener.closed){window.opener.focus();window.close();return;}}catch(e){}if(history.length>1){history.back();return;}location.href=' + JSON.stringify(returnUrl) + ';});</script></body></html>');
-    doc.document.close();
+
+    try {
+      const { jsPDF } = await import('jspdf');
+      const autoTable = (await import('jspdf-autotable')).default;
+      const pdf = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+      const addText = (text: string, x: number, y: number, opts?: { bold?: boolean; size?: number; color?: string }) => {
+        if (opts?.bold) pdf.setFont('helvetica', 'bold');
+        else pdf.setFont('helvetica', 'normal');
+        pdf.setFontSize(opts?.size ?? 10);
+        pdf.setTextColor(opts?.color ?? '#222222');
+        pdf.text(text, x, y);
+      };
+
+      let y = 15;
+      addText('HANH PHAM LUXURY BRIDAL', 15, y, { bold: true, size: 14 });
+      y += 7;
+      addText('SO DOI CHIEU HOA HONG & TAM UNG — Ky ' + formatMonthLabel(selectedMonth) + (staff ? ' — ' + staff.HoTen : ' — Toan bo nhan vien'), 15, y, { size: 10, color: '#76562d' });
+      y += 6;
+      addText('Ngay xuat: ' + new Date().toLocaleString('vi-VN'), 15, y, { size: 9, color: '#666666' });
+      y += 8;
+
+      addText('Tom tat', 15, y, { bold: true, size: 11 });
+      y += 5;
+      autoTable(pdf, {
+        startY: y,
+        head: [['Hang muc', 'So tien']],
+        body: [
+          ['Hoa hong da duyet', money(approvedCommission)],
+          ['Hoa hong cho duyet', money(pendingCommission)],
+          ['Tam ung da duyet', money(approvedAdvance)],
+          ['Tam ung cho duyet', money(pendingAdvance)],
+        ],
+        theme: 'grid',
+        headStyles: { fillColor: [199, 155, 82], textColor: 255, fontStyle: 'bold', fontSize: 9 },
+        bodyStyles: { fontSize: 9 },
+        columnStyles: { 1: { halign: 'right' } },
+        margin: { left: 15, right: 15 },
+      });
+      y = (pdf as unknown as { lastAutoTable: { finalY: number } }).lastAutoTable.finalY + 8;
+
+      if (y > 240) { pdf.addPage(); y = 15; }
+      addText('1. Chi tiet hoa hong / tien show', 15, y, { bold: true, size: 11 });
+      y += 5;
+      autoTable(pdf, {
+        startY: y,
+        head: [['Ngay', 'Nhan vien', 'Loai', 'Noi dung', 'So tien', 'Trang thai']],
+        body: commissions.length
+          ? commissions.map((item) => [String(item.Ngay || ''), String(item.HoTen || ''), String(item.LoaiKhoan || 'Hoa Hong'), String(item.NoiDung || ''), money(item.SoTienHoaHong), String(item.TrangThai || '')])
+          : [['Khong co giao dich', '', '', '', '', '']],
+        theme: 'grid',
+        headStyles: { fillColor: [199, 155, 82], textColor: 255, fontStyle: 'bold', fontSize: 8 },
+        bodyStyles: { fontSize: 8 },
+        columnStyles: { 4: { halign: 'right' } },
+        margin: { left: 15, right: 15 },
+      });
+      y = (pdf as unknown as { lastAutoTable: { finalY: number } }).lastAutoTable.finalY + 8;
+
+      if (y > 240) { pdf.addPage(); y = 15; }
+      addText('2. Chi tiet tam ung', 15, y, { bold: true, size: 11 });
+      y += 5;
+      autoTable(pdf, {
+        startY: y,
+        head: [['Ngay', 'Nhan vien', 'Ly do', 'So tien', 'Trang thai']],
+        body: advances.length
+          ? advances.map((item) => [String(item.Ngay || ''), String(item.HoTen || ''), String(item.LyDo || ''), money(item.SoTien), String(item.TrangThai || 'Cho duyet')])
+          : [['Khong co giao dich', '', '', '', '']],
+        theme: 'grid',
+        headStyles: { fillColor: [199, 155, 82], textColor: 255, fontStyle: 'bold', fontSize: 8 },
+        bodyStyles: { fontSize: 8 },
+        columnStyles: { 3: { halign: 'right' } },
+        margin: { left: 15, right: 15 },
+      });
+      y = (pdf as unknown as { lastAutoTable: { finalY: number } }).lastAutoTable.finalY + 8;
+
+      if (y > 240) { pdf.addPage(); y = 15; }
+      addText('3. Doi chieu bang luong', 15, y, { bold: true, size: 11 });
+      y += 5;
+      autoTable(pdf, {
+        startY: y,
+        head: [['Nhan vien', 'Ky', 'Hoa hong', 'Tam ung', 'Thuc lanh', 'Trang thai']],
+        body: payrolls.length
+          ? payrolls.map((item) => [String(item.HoTen || ''), String(item.Thang || ''), money(item.HoaHong), money(item.TamUng), money(item.ThucLanh), String(item.TrangThai || '')])
+          : [['Chua co bang luong ky nay', '', '', '', '', '']],
+        theme: 'grid',
+        headStyles: { fillColor: [199, 155, 82], textColor: 255, fontStyle: 'bold', fontSize: 8 },
+        bodyStyles: { fontSize: 8 },
+        columnStyles: { 2: { halign: 'right' }, 3: { halign: 'right' }, 4: { halign: 'right' } },
+        margin: { left: 15, right: 15 },
+      });
+
+      const fileName = 'SoDoiChieu-' + String(selectedMonth).replace('/', '-') + (staff ? '-' + staff.HoTen.replace(/[\\/:*?"<>| ]/g, '_') : '') + '.pdf';
+      pdf.save(fileName);
+    } catch (error) {
+      console.error('Ledger PDF export error:', error);
+      alert('Xuat PDF that bai. Vui long thu lai hoac lien he quan tri.');
+    }
   };
 
   const printPayslip = async () => {
     const source = document.getElementById('payslip-print-area');
     if (!source || !previewPayslip) { alert('Không tìm thấy nội dung phiếu lương.'); return; }
     try {
-      const { default: html2canvas } = await import('html2canvas');
+      const { default: html2canvas } = await import('html2canvas-pro');
       const { jsPDF } = await import('jspdf');
       const clone = source.cloneNode(true) as HTMLElement;
       clone.id = 'payslip-pdf-render';
@@ -403,6 +489,15 @@ export const PayrollManagement: React.FC<PayrollManagementProps> = ({
             <Download className="w-3.5 h-3.5 text-[#bf954f]" />
             <span>Xuất CSV Bảng Lương</span>
           </a>
+
+          <button
+            type="button"
+            onClick={() => void exportMonthlyLedgerPdf()}
+            className="flex items-center gap-2 px-4 py-2 border border-[#E7DFD5] text-stone-700 hover:bg-[#FAF8F5] rounded-xl text-xs font-semibold transition"
+          >
+            <FileText className="w-3.5 h-3.5 text-[#bf954f]" />
+            <span>Xuất PDF Hoa Hồng</span>
+          </button>
 
           <button
             type="button"
