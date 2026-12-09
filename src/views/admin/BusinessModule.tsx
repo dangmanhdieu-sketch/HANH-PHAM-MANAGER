@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import html2canvas from 'html2canvas';
+import html2canvas from 'html2canvas-pro';
 import { Plus, Search, Trash2, Edit3, Save, X, FileText, CheckSquare, Wallet, Upload, Camera, Calendar } from 'lucide-react';
 import { HanhPhamLogo } from '../../components/HanhPhamLogo';
 import type { NhanVien, QuanLyModule, QuanLyRecord } from '../../types';
