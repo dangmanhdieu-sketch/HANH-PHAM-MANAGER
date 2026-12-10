@@ -320,8 +320,10 @@ html[data-hp-mode="dark"]{color-scheme:light!important}
   letter-spacing:.3em;
   text-align:center;
 }
+/* Fill mode must not be "both"/"forwards": a finished opacity animation that keeps
+   applying creates a stacking context and traps fixed modals under the nav bar. */
 .hp-luxury-app main > .hp-employee-dashboard,
-.hp-luxury-app main > div { animation:hpFadeIn .35s ease both; }
+.hp-luxury-app main > div { animation:hpFadeIn .35s ease backwards; }
 @keyframes hpFadeIn { from{opacity:.65} to{opacity:1} }
 .hp-luxury-app .hp-mobile-tabbar { display:none; }
 .hp-mobile-bottom-inner { display:flex;align-items:stretch;justify-content:space-around;gap:3px;max-width:680px;margin:0 auto; }
