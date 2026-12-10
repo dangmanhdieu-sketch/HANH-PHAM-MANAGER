@@ -187,7 +187,7 @@ export const MyPayroll: React.FC<MyPayrollProps> = ({ currentUser, payrollList, 
               <div>
                 <span className="text-stone-400">Công & Giờ làm việc:</span>
                 <p className="font-bold font-mono text-stone-800 mt-0.5">
-                  {selectedPayslip.SoNgayCong} công ({selectedPayslip.SoGioLam} giờ)
+                  {selectedPayslip.SoNgayCong}{selectedPayslip.NgayCongChuan ? ` / ${selectedPayslip.NgayCongChuan}` : ''} công ({selectedPayslip.SoGioLam} giờ)
                 </p>
               </div>
             </div>
@@ -230,15 +230,27 @@ export const MyPayroll: React.FC<MyPayrollProps> = ({ currentUser, payrollList, 
                   </span>
                 </div>
 
+                <div className="flex justify-between gap-3 py-2.5">
+                  <span className="text-stone-600">
+                    5. Khấu trừ theo chấm công
+                    {selectedPayslip.DienGiaiChamCong && (
+                      <span className="mt-0.5 block text-[10px] leading-snug text-stone-400">{selectedPayslip.DienGiaiChamCong}</span>
+                    )}
+                  </span>
+                  <span className="font-mono text-rose-600 shrink-0">
+                    -{Number(selectedPayslip.KhauTruChamCong || 0).toLocaleString('vi-VN')} đ
+                  </span>
+                </div>
+
                 <div className="flex justify-between py-2.5">
-                  <span className="text-stone-600">5. Khấu trừ vi phạm / đi trễ</span>
+                  <span className="text-stone-600">6. Phạt vi phạm nội quy khác</span>
                   <span className="font-mono text-rose-600">
                     -{selectedPayslip.Phat.toLocaleString('vi-VN')} đ
                   </span>
                 </div>
 
                 <div className="flex justify-between py-2.5">
-                  <span className="text-stone-600">6. Tạm ứng lương trong kỳ</span>
+                  <span className="text-stone-600">7. Tạm ứng lương trong kỳ</span>
                   <span className="font-mono text-rose-600">
                     -{selectedPayslip.TamUng.toLocaleString('vi-VN')} đ
                   </span>

@@ -1,5 +1,12 @@
 import { dbService } from './db.ts';
 
+/** MM/YYYY của tháng liền trước (month: 1-12). */
+function previousMonth(month: number, year: number): string {
+  const m = month === 1 ? 12 : month - 1;
+  const y = month === 1 ? year - 1 : year;
+  return `${String(m).padStart(2, '0')}/${y}`;
+}
+
 class AutomationManager {
   private timer: NodeJS.Timeout | null = null;
   private lastExecutedMonth: string = '';
@@ -93,6 +100,10 @@ class AutomationManager {
       const currentTimeStr = `${hours}:${minutes}`;
 
       const currentMonthStr = `${String(month).padStart(2, '0')}/${year}`;
+      // Bảng lương chạy đầu tháng phải là của THÁNG TRƯỚC (đã có đủ chấm công).
+      // Trước đây job tạo lương cho chính tháng vừa bắt đầu, khi chưa có ngày công nào,
+      // nên mọi nhân viên đều nhận đủ lương cơ bản.
+      const payrollMonthStr = previousMonth(month, year);
 
       // Check monthly payroll automation condition:
       // Day === 1 && time === config.TuDongTaoLuongGio (default "00:05")
@@ -102,9 +113,9 @@ class AutomationManager {
         this.lastExecutedMonth !== currentMonthStr
       ) {
         this.isRunning = true;
-        console.log(`[Automation] Triggering monthly payroll for ${currentMonthStr}...`);
-        
-        const result = dbService.taoBangLuongThang(currentMonthStr, {
+        console.log(`[Automation] Triggering monthly payroll for ${payrollMonthStr}...`);
+
+        const result = dbService.taoBangLuongThang(payrollMonthStr, {
           HoTen: 'Hệ thống Automation',
           Email: 'system@hanhphambridal.vn',
         });
@@ -119,7 +130,7 @@ class AutomationManager {
           'Hệ thống Automation',
           'system@hanhphambridal.vn',
           'Tự động tạo bảng lương định kỳ (Scheduled Job)',
-          `Đã tạo ${result.createdCount} bảng lương cho tháng ${currentMonthStr}. Bỏ qua ${result.skippedCount} nhân viên đã có.`
+          `Đã tạo ${result.createdCount} bảng lương cho tháng ${payrollMonthStr}, đối chiếu lại chấm công ${result.updatedCount} phiếu chờ duyệt. Bỏ qua ${result.skippedCount} phiếu đã duyệt/thanh toán.`
         );
 
         // Scheduled jobs run outside HTTP middleware, so explicitly await the
@@ -139,12 +150,14 @@ class AutomationManager {
   public runManualMonthlyPayroll(monthStr?: string): {
     createdCount: number;
     skippedCount: number;
+    updatedCount: number;
     createdItems: string[];
     skippedItems: string[];
+    updatedItems: string[];
     month: string;
   } {
     const vnTime = new Date(Date.now() + 7 * 60 * 60 * 1000);
-    const defaultMonth = `${String(vnTime.getUTCMonth() + 1).padStart(2, '0')}/${vnTime.getUTCFullYear()}`;
+    const defaultMonth = previousMonth(vnTime.getUTCMonth() + 1, vnTime.getUTCFullYear());
     const targetMonth = monthStr || defaultMonth;
 
     const result = dbService.taoBangLuongThang(targetMonth, {

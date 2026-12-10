@@ -85,6 +85,19 @@ export interface Luong {
   HoaHong: number;
   Phat: number;
   TamUng: number;
+  /** Khấu trừ tự động theo chấm công (vắng, nghỉ không lương, trễ sau 09:30, thiếu check-out). */
+  KhauTruChamCong?: number;
+  /** Số ngày làm việc bắt buộc trong tháng theo chính sách chấm công. */
+  NgayCongChuan?: number;
+  NgayVangKhongPhep?: number;
+  NgayNghiPhepCoLuong?: number;
+  NgayNghiKhongLuong?: number;
+  SoNuaNgayBiTru?: number;
+  SoNgayBiTru?: number;
+  /** Diễn giải công thức khấu trừ chấm công, hiển thị trên phiếu lương. */
+  DienGiaiChamCong?: string;
+  /** Thời điểm đối chiếu chấm công gần nhất. */
+  DongBoChamCongLuc?: string;
   TongLuong: number;
   ThucLanh: number;
   TrangThai: TrangThaiLuong;

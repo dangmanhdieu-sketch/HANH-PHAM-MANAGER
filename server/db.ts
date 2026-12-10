@@ -22,6 +22,7 @@ import type {
   LoaiSanPhamKho,
   TrangThaiSanPhamKho,
 } from '../src/types.ts';
+import { computeAttendancePayroll, isPayrollMonthClosed, DEFAULT_ATTENDANCE_POLICY, type ApprovedLeave } from './payrollAttendance.ts';
 
 export const DEFAULT_THEME: AppDesignTheme = {
   brandName: 'HẠNH PHẠM MANAGER',
@@ -1834,7 +1835,7 @@ class DatabaseService {
       this.db.LUONG.forEach((l) => {
         if (l.NhanVienID === id && l.TrangThai === 'Chờ duyệt') {
           l.LuongCoBan = updated.LuongCoBan;
-          this.recalculateLuong(l);
+          this.applyAttendanceToLuong(l, updated);
         }
       });
     }
@@ -2219,6 +2220,71 @@ class DatabaseService {
     return luong;
   }
 
+  /** Approved leave requests (module NGHI_PHEP) of one employee. */
+  private getApprovedLeaves(nhanVienId: string): ApprovedLeave[] {
+    return this.db.QUAN_LY
+      .filter((item) => item.Module === 'NGHI_PHEP' && item.DuLieu?.NhanVienID === nhanVienId && item.DuLieu?.TrangThai === 'Đã duyệt')
+      .map((item) => ({
+        TuNgay: String(item.DuLieu?.TuNgay || ''),
+        DenNgay: String(item.DuLieu?.DenNgay || ''),
+        LoaiNghi: String(item.DuLieu?.LoaiNghi || ''),
+      }));
+  }
+
+  private getStudioToday(): string {
+    return getZonedParts(new Date(), DEFAULT_APP_TIMEZONE).date;
+  }
+
+  /**
+   * Đối chiếu chấm công vào 1 phiếu lương: tính lại số ngày công và khoản khấu trừ chấm công
+   * theo công thức trong server/payrollAttendance.ts. Chỉ dùng cho phiếu "Chờ duyệt".
+   */
+  public applyAttendanceToLuong(luong: Luong, nv?: NhanVien): Luong {
+    const staff = nv || this.findNhanVienById(luong.NhanVienID);
+    const result = computeAttendancePayroll({
+      thang: luong.Thang,
+      luongCoBan: Number(luong.LuongCoBan ?? staff?.LuongCoBan ?? 0),
+      ngayVaoLam: staff?.NgayVaoLam,
+      chamCong: this.db.CHAMCONG.filter((cc) => cc.NhanVienID === luong.NhanVienID),
+      approvedLeaves: this.getApprovedLeaves(luong.NhanVienID),
+      today: this.getStudioToday(),
+      policy: DEFAULT_ATTENDANCE_POLICY,
+    });
+
+    // Phiếu cũ (trước khi có KhauTruChamCong) đã gộp khấu trừ chấm công vào "Phat".
+    // Chuyển sang cột riêng để không trừ 2 lần; phạt thủ công cần nhập lại nếu có.
+    if (luong.KhauTruChamCong === undefined && (luong.Phat || 0) > 0) {
+      luong.GhiChu = `${luong.GhiChu ? luong.GhiChu + ' | ' : ''}Khoản phạt cũ ${Number(luong.Phat).toLocaleString('vi-VN')}đ (tính theo cách cũ) đã được thay bằng khấu trừ chấm công mới.`;
+      luong.Phat = 0;
+    }
+
+    luong.SoNgayCong = result.SoNgayCong;
+    luong.SoGioLam = result.SoGioLam;
+    luong.KhauTruChamCong = result.KhauTruChamCong;
+    luong.NgayCongChuan = result.NgayCongChuan;
+    luong.NgayVangKhongPhep = result.NgayVangKhongPhep;
+    luong.NgayNghiPhepCoLuong = result.NgayNghiPhepCoLuong;
+    luong.NgayNghiKhongLuong = result.NgayNghiKhongLuong;
+    luong.SoNuaNgayBiTru = result.SoNuaNgayBiTru;
+    luong.SoNgayBiTru = result.SoNgayBiTru;
+    luong.DienGiaiChamCong = result.DienGiai;
+    luong.DongBoChamCongLuc = new Date().toISOString();
+    this.recalculateLuong(luong);
+    return luong;
+  }
+
+  /** Admin: đối chiếu lại chấm công cho 1 phiếu lương đang chờ duyệt. */
+  public refreshLuongAttendance(luongId: string, adminUser: { HoTen: string; Email: string }): Luong {
+    const luong = this.findLuongById(luongId);
+    if (!luong) throw new Error('Không tìm thấy bảng lương.');
+    if (luong.TrangThai !== 'Chờ duyệt') throw new Error('Chỉ đối chiếu lại chấm công cho bảng lương đang chờ duyệt.');
+    this.applyAttendanceToLuong(luong);
+    this.refreshKPIs();
+    this.save();
+    this.logAudit(adminUser.HoTen, adminUser.Email, 'Đối chiếu chấm công vào lương', `${luong.LuongID}: ${luong.DienGiaiChamCong}`);
+    return luong;
+  }
+
   public recalculateLuong(luong: Luong): void {
     const tong =
       (luong.LuongCoBan || 0) +
@@ -2226,6 +2292,7 @@ class DatabaseService {
       (luong.Thuong || 0) +
       (luong.HoaHong || 0) -
       (luong.Phat || 0) -
+      (luong.KhauTruChamCong || 0) -
       (luong.TamUng || 0);
     luong.TongLuong = Math.max(0, tong);
     luong.ThucLanh = luong.TongLuong;
@@ -2261,8 +2328,10 @@ class DatabaseService {
   ): {
     createdCount: number;
     skippedCount: number;
+    updatedCount: number;
     createdItems: string[];
     skippedItems: string[];
+    updatedItems: string[];
   } {
     const activeStaff = this.db.NHANVIEN.filter((nv) => nv.TrangThai === 'Đang Làm');
     let createdCount = 0;
@@ -2270,72 +2339,31 @@ class DatabaseService {
     const createdItems: string[] = [];
     const skippedItems: string[] = [];
 
-    // Parse month prefix to calculate real hours and days from CHAMCONG
+    // Validate MM/YYYY and build YYYY-MM prefix for commissions.
     const [m, y] = thang.split('/');
     const monthPrefix = `${y}-${m.padStart(2, '0')}`;
+    let updatedCount = 0;
+    const updatedItems: string[] = [];
 
     for (const nv of activeStaff) {
-      // CHỐNG TRÙNG: Kiểm tra đã có bảng lương của nhân viên trong tháng này chưa
-      const exists = this.db.LUONG.some(
+      // CHỐNG TRÙNG: đã có bảng lương nhân viên trong tháng → không tạo mới.
+      // Nếu bảng lương còn "Chờ duyệt" thì đối chiếu lại chấm công cho đúng số liệu mới nhất.
+      const existing = this.db.LUONG.find(
         (l) => l.NhanVienID === nv.NhanVienID && l.Thang === thang
       );
 
-      if (exists) {
-        skippedCount++;
-        skippedItems.push(`${nv.HoTen} (${nv.NhanVienID})`);
+      if (existing) {
+        if (existing.TrangThai === 'Chờ duyệt') {
+          this.applyAttendanceToLuong(existing, nv);
+          updatedCount++;
+          updatedItems.push(`${nv.HoTen} (${nv.NhanVienID})`);
+        } else {
+          skippedCount++;
+          skippedItems.push(`${nv.HoTen} (${nv.NhanVienID})`);
+        }
         continue;
       }
 
-      // Calculate attendance and payroll deductions for the month.
-      const attendance = this.db.CHAMCONG.filter(
-        (cc) => cc.NhanVienID === nv.NhanVienID && cc.Ngay.startsWith(monthPrefix)
-      );
-      const attendanceByDate = new Map(attendance.map((cc) => [cc.Ngay, cc]));
-      const isHalfDayLate = (cc: ChamCong) => {
-        if (!cc.CheckIn || cc.TrangThai === 'Nghỉ' || cc.KetQuaGiaiTrinh === 'Chấp nhận') return false;
-        const [hour, minute] = cc.CheckIn.split(':').map(Number);
-        const minutes = hour * 60 + minute;
-        return minutes > 9 * 60 + 30 && minutes <= 13 * 60;
-      };
-      const soNgayCong = attendance.reduce((sum, cc) => {
-        if (!cc.CheckIn || cc.TrangThai === 'Nghỉ') return sum;
-        return sum + (isHalfDayLate(cc) ? 0.5 : 1);
-      }, 0);
-      const soGioLam = attendance.reduce((sum, cc) => sum + (cc.SoGioLam || 0), 0);
-
-      // Only explicitly approved leave requests count as leave. Missing check-ins
-      // without an approved leave or an actual attendance record are not absences.
-      const approvedLeaveDays = new Set<string>();
-      for (const request of this.db.QUAN_LY.filter((item) =>
-        item.Module === 'NGHI_PHEP' &&
-        item.DuLieu?.NhanVienID === nv.NhanVienID &&
-        item.DuLieu?.TrangThai === 'Đã duyệt'
-      )) {
-        const from = String(request.DuLieu?.TuNgay || '');
-        const to = String(request.DuLieu?.DenNgay || '');
-        if (!/^\d{4}-\d{2}-\d{2}$/.test(from) || !/^\d{4}-\d{2}-\d{2}$/.test(to) || to < from) continue;
-        const cursor = new Date(from + 'T00:00:00Z');
-        const last = new Date(to + 'T00:00:00Z');
-        while (cursor <= last) {
-          const day = cursor.toISOString().slice(0, 10);
-          if (day.startsWith(monthPrefix) && !attendanceByDate.get(day)?.CheckIn) approvedLeaveDays.add(day);
-          cursor.setUTCDate(cursor.getUTCDate() + 1);
-        }
-      }
-
-      const fullAbsenceDays = new Set<string>(approvedLeaveDays);
-      attendance.forEach((cc) => {
-        if ((cc.TrangThai === 'Nghỉ' || cc.TrangThai === 'Nghỉ phép') && cc.KetQuaGiaiTrinh !== 'Chấp nhận') fullAbsenceDays.add(cc.Ngay);
-      });
-      const ngayNghi = fullAbsenceDays.size;
-      const ngayDiTreKhauTru = attendance.filter(isHalfDayLate).length;
-      // Two full leave/absence days per month are salary-neutral; every further
-      // day is deducted at base salary / 30. Late arrivals after 09:30 add half-day deductions.
-      const donGiaNgay = Math.max(0, Number(nv.LuongCoBan || 0)) / 30;
-      const ngayNghiVuotMien = Math.max(0, ngayNghi - 2);
-      const khauTruNghi = Math.round(ngayNghiVuotMien * donGiaNgay);
-      const khauTruDiTre = Math.round(ngayDiTreKhauTru * donGiaNgay * 0.5);
-      const tongKhauTruChamCong = khauTruNghi + khauTruDiTre;
       // Sum approved commissions for this month
       const approvedCommissions = this.db.HOAHONG.filter(
         (hh) =>
@@ -2352,21 +2380,22 @@ class DatabaseService {
         HoTen: nv.HoTen,
         Thang: thang,
         LuongCoBan: nv.LuongCoBan,
-        SoNgayCong: soNgayCong,
-        SoGioLam: Math.round(soGioLam * 100) / 100,
+        SoNgayCong: 0,
+        SoGioLam: 0,
         PhuCap: 0,
         Thuong: 0,
         HoaHong: tongHoaHong,
-        Phat: tongKhauTruChamCong,
+        Phat: 0,
+        KhauTruChamCong: 0,
         TamUng: this.getTongTamUng(nv.NhanVienID, thang),
         TongLuong: 0,
         ThucLanh: 0,
         TrangThai: 'Chờ duyệt',
         NgayTao: new Date().toISOString(),
-        GhiChu: `Bảng lương ${thang} tạo tự động. Nghỉ/ phép đã duyệt: ${ngayNghi} ngày (miễn 2 ngày, trừ ${khauTruNghi.toLocaleString('vi-VN')}đ); đi trễ sau 09:30: ${ngayDiTreKhauTru} lần (trừ ${khauTruDiTre.toLocaleString('vi-VN')}đ). Không có bản ghi chấm công không tự động tính nghỉ.`,
+        GhiChu: `Bảng lương ${thang} tạo tự động, lương cơ bản trừ theo chấm công thực tế.`,
       };
 
-      this.recalculateLuong(newLuong);
+      this.applyAttendanceToLuong(newLuong, nv);
       this.db.LUONG.push(newLuong);
 
       // Link approved commissions to this new LuongID
@@ -2385,7 +2414,7 @@ class DatabaseService {
       adminUser.HoTen,
       adminUser.Email,
       'Tạo bảng lương tháng',
-      `Tạo bảng lương tháng ${thang}: Đã tạo ${createdCount}, Bỏ qua ${skippedCount} do đã tồn tại`
+      `Tạo bảng lương tháng ${thang}: Đã tạo ${createdCount}, đối chiếu lại chấm công ${updatedCount} phiếu chờ duyệt, bỏ qua ${skippedCount} phiếu đã duyệt/thanh toán`
     );
 
     this.addNotification(
@@ -2394,7 +2423,7 @@ class DatabaseService {
       'info'
     );
 
-    return { createdCount, skippedCount, createdItems, skippedItems };
+    return { createdCount, skippedCount, updatedCount, createdItems, skippedItems, updatedItems };
   }
 
   public deleteLuong(luongId: string, adminUser: { HoTen: string; Email: string }): { message: string } {
@@ -2477,6 +2506,9 @@ class DatabaseService {
       }
     }
     if (updates.GhiChu !== undefined) luong.GhiChu = updates.GhiChu;
+    // Ngày công và khấu trừ chấm công luôn lấy từ dữ liệu chấm công, không nhập tay,
+    // để bảng lương không thể lệch khỏi chấm công.
+    if (luong.TrangThai === 'Chờ duyệt') this.applyAttendanceToLuong(luong);
 
     this.syncTamUngToLuong(luong);
     this.refreshKPIs();
@@ -2498,6 +2530,11 @@ class DatabaseService {
     if (luong.TrangThai !== 'Chờ duyệt') {
       throw new Error(`Bảng lương đang ở trạng thái "${luong.TrangThai}", không thể duyệt lại.`);
     }
+    if (!isPayrollMonthClosed(luong.Thang, this.getStudioToday())) {
+      throw new Error(`Tháng ${luong.Thang} chưa kết thúc nên chưa đủ dữ liệu chấm công. Chỉ duyệt lương sau ngày cuối tháng.`);
+    }
+    // Luôn đối chiếu chấm công mới nhất ngay trước khi chốt lương.
+    this.applyAttendanceToLuong(luong);
 
     luong.TrangThai = 'Đã duyệt';
     luong.NgayDuyet = new Date().toISOString();
