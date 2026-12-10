@@ -25,6 +25,7 @@ import { ConfirmationModal } from '../../components/ConfirmationModal';
 import { api } from '../../api';
 import { useOptimisticList } from '../../utils/optimistic';
 import { CommissionManagement } from './CommissionManagement';
+import { currentMonthKey, currentPayrollMonth, payrollMonthToMonthKey, todayKey } from '../../utils/month';
 
 interface PayrollManagementProps {
   payrollList: Luong[];
@@ -48,10 +49,7 @@ export const PayrollManagement: React.FC<PayrollManagementProps> = ({
   // Approvals update the row instantly; the server result (with any payroll
   // recomputation) replaces it when it arrives, and failures roll back.
   const { list: payrollList, run: runPayrollAction } = useOptimisticList<Luong>(payrollListProp, (item) => item.LuongID);
-  const [selectedMonth, setSelectedMonth] = useState<string>(() => {
-    const now = new Date();
-    return `${String(now.getMonth() + 1).padStart(2, '0')}/${now.getFullYear()}`;
-  });
+  const [selectedMonth, setSelectedMonth] = useState<string>(() => currentPayrollMonth());
   const [selectedStaffId, setSelectedStaffId] = useState<string>('ALL');
   const [selectedPayrollEmployeeId, setSelectedPayrollEmployeeId] = useState<string | null>(null);
   const [commissionHistoryDate, setCommissionHistoryDate] = useState<string>('');
@@ -90,10 +88,16 @@ export const PayrollManagement: React.FC<PayrollManagementProps> = ({
   const [tamUngSource, setTamUngList] = useState<TamUng[]>([]);
   const { list: tamUngList, run: runTamUngAction } = useOptimisticList<TamUng>(tamUngSource, (item) => item.TamUngID);
   const [tamUngLoading, setTamUngLoading] = useState(false);
+  // Advance list in the modal shows one month at a time (default: current
+  // month). Pending requests from older months stay visible so they can still
+  // be approved or rejected.
+  const [tamUngMonth, setTamUngMonth] = useState<string>(() => currentMonthKey());
+  const tamUngMonthOf = (item: TamUng) => item.Thang ? payrollMonthToMonthKey(item.Thang) : String(item.Ngay || '').slice(0, 7);
+  const tamUngMonthList = tamUngList.filter((item) => tamUngMonthOf(item) === tamUngMonth || item.TrangThai === 'Chờ duyệt');
   const [savingTamUng, setSavingTamUng] = useState(false);
   const [tamUngForm, setTamUngForm] = useState({
     NhanVienID: '',
-    Ngay: new Date().toISOString().split('T')[0],
+    Ngay: todayKey(),
     SoTien: 0,
     LyDo: '',
     GhiChu: '',
@@ -125,11 +129,12 @@ export const PayrollManagement: React.FC<PayrollManagementProps> = ({
   const openTamUngModal = (staffId?: string) => {
     setTamUngForm({
       NhanVienID: staffId || (selectedStaffId !== 'ALL' ? selectedStaffId : staffList[0]?.NhanVienID || ''),
-      Ngay: new Date().toISOString().split('T')[0],
+      Ngay: todayKey(),
       SoTien: 0,
       LyDo: '',
       GhiChu: '',
     });
+    setTamUngMonth(payrollMonthToMonthKey(selectedMonth) || currentMonthKey());
     setShowTamUngModal(true);
     void loadTamUng();
   };
@@ -948,15 +953,18 @@ export const PayrollManagement: React.FC<PayrollManagementProps> = ({
               </form>
               <div className="border border-[#E7DFD5] rounded-xl overflow-hidden">
                 <div className="px-4 py-3 bg-[#FAF8F5] border-b border-[#E7DFD5] flex items-center justify-between">
-                  <span className="text-xs font-bold uppercase tracking-wider text-stone-700">Tất cả yêu cầu ứng lương (mọi tháng)</span>
+                  <label className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-stone-700">
+                    Yêu cầu ứng lương tháng
+                    <input type="month" value={tamUngMonth} max={currentMonthKey()} onChange={(e) => setTamUngMonth(e.target.value || currentMonthKey())} className="px-2 py-1 border border-stone-200 rounded-lg bg-white text-xs font-normal normal-case" />
+                  </label>
                   <span className="text-xs font-mono font-bold text-orange-700">
-                    Đã duyệt: {tamUngList.filter(item => !item.TrangThai || item.TrangThai === 'Đã duyệt').reduce((sum, item) => sum + Number(item.SoTien || 0), 0).toLocaleString('vi-VN')} đ
+                    Đã duyệt: {tamUngMonthList.filter(item => tamUngMonthOf(item) === tamUngMonth && (!item.TrangThai || item.TrangThai === 'Đã duyệt')).reduce((sum, item) => sum + Number(item.SoTien || 0), 0).toLocaleString('vi-VN')} đ
                   </span>
                 </div>
                 <div className="max-h-64 overflow-y-auto">
                   {tamUngLoading ? (
                     <div className="p-8 text-center text-sm text-stone-400">Đang tải...</div>
-                  ) : tamUngList.length === 0 ? (
+                  ) : tamUngMonthList.length === 0 ? (
                     <div className="p-8 text-center text-sm text-stone-400">Chưa có khoản tạm ứng nào trong tháng này.</div>
                   ) : (
                     <table className="w-full text-xs">
@@ -971,9 +979,9 @@ export const PayrollManagement: React.FC<PayrollManagementProps> = ({
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-stone-100">
-                        {tamUngList.map((item) => (
+                        {tamUngMonthList.map((item) => (
                           <tr key={item.TamUngID}>
-                            <td className="px-4 py-2.5">{item.Ngay}</td>
+                            <td className="px-4 py-2.5">{item.Ngay}{tamUngMonthOf(item) !== tamUngMonth && <span className="ml-1 rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-800">chờ duyệt tháng trước</span>}</td>
                             <td className="px-4 py-2.5 font-semibold">{item.HoTen}</td>
                             <td className="px-4 py-2.5 text-stone-500">{item.LyDo || '—'}</td>
                             <td className="px-4 py-2.5 text-right font-mono font-bold text-orange-700">{Number(item.SoTien).toLocaleString('vi-VN')} đ</td>

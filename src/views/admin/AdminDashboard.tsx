@@ -138,7 +138,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             <h2 className="text-sm font-bold text-stone-800">Tổng hợp thu nhập</h2>
           </div>
           <div className="mt-4">
-            <p className="text-xs text-stone-500">Hoa hồng đã duyệt</p>
+            <p className="text-xs text-stone-500">Hoa hồng đã duyệt tháng này</p>
             <p className="mt-1 break-words text-base font-bold leading-tight text-stone-900 sm:text-xl">{money(approvedCommissionTotal)}</p>
           </div>
           <button type="button" onClick={() => onNavigateToTab('luong')} className="mt-4 inline-flex items-center gap-1 text-xs font-semibold text-[#a88752] hover:underline">

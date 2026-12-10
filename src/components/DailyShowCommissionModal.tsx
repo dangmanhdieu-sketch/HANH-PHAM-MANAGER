@@ -16,6 +16,7 @@ import {
 import type { LoaiKhoanThuNhap, NhanVien } from '../types';
 import { readImageFileCompressed } from '../utils/image';
 import { SHOW_TASK_PRICES, SHOW_70_PERCENT_TASKS, getShowTaskPreset } from '../utils/showPricing';
+import { todayKey } from '../utils/month';
 
 interface DailyShowCommissionModalProps {
   isOpen: boolean;
@@ -46,7 +47,7 @@ export const DailyShowCommissionModal: React.FC<DailyShowCommissionModalProps> =
   // Daily claims use the existing Tiền Show calculation; category selector removed.
   const [loaiKhoan] = useState<LoaiKhoanThuNhap>('Tiền Show');
   const [chiNhanh, setChiNhanh] = useState('');
-  const [ngay, setNgay] = useState(new Date().toISOString().split('T')[0]);
+  const [ngay, setNgay] = useState(todayKey());
   const [tenDichVu, setTenDichVu] = useState('');
   const [showTaskCustom, setShowTaskCustom] = useState(false);
   const [tenKhachHang, setTenKhachHang] = useState('');

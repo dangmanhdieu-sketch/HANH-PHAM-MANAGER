@@ -86,7 +86,7 @@ export const BusinessStats: React.FC<Props> = ({
     { label: 'Nhân viên đang làm', value: stats.staff, icon: TrendingUp },
     { label: 'Công việc', value: stats.tasks, icon: CheckSquare },
     { label: 'Hợp đồng', value: stats.contracts, icon: FileText },
-    { label: 'Hoa hồng đã duyệt', value: stats.approvedCommission, money: true, icon: TrendingUp },
+    { label: 'Hoa hồng đã duyệt tháng này', value: stats.approvedCommission, money: true, icon: TrendingUp },
     { label: 'Lương chờ duyệt', value: stats.pendingPayroll, money: true, icon: BarChart3 },
   ];
 

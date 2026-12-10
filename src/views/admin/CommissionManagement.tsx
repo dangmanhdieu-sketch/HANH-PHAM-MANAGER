@@ -23,6 +23,7 @@ import type { HoaHong, NhanVien, LoaiKhoanThuNhap, TrangThaiHoaHong } from '../.
 import { ConfirmationModal } from '../../components/ConfirmationModal';
 import { api } from '../../api';
 import { useOptimisticList } from '../../utils/optimistic';
+import { currentMonthKey, todayKey } from '../../utils/month';
 
 interface CommissionManagementProps {
   commissionList: HoaHong[];
@@ -41,8 +42,8 @@ export const CommissionManagement: React.FC<CommissionManagementProps> = ({
   const [selectedStaffId, setSelectedStaffId] = useState<string>(staffList[0]?.NhanVienID || '');
   const [selectedBranch, setSelectedBranch] = useState<string>('ALL');
   const [selectedStatus, setSelectedStatus] = useState<string>('ALL');
-  const [selectedMonth, setSelectedMonth] = useState<string>(() => new Date().toISOString().slice(0, 7));
-  const [selectedDate, setSelectedDate] = useState<string>(() => new Date().toISOString().slice(0, 10));
+  const [selectedMonth, setSelectedMonth] = useState<string>(() => currentMonthKey());
+  const [selectedDate, setSelectedDate] = useState<string>(() => todayKey());
   const [showPendingQueue, setShowPendingQueue] = useState(false);
   const [editingCommission, setEditingCommission] = useState<HoaHong | null>(null);
   const [selectedType, setSelectedType] = useState<string>('ALL');
@@ -114,7 +115,7 @@ export const CommissionManagement: React.FC<CommissionManagementProps> = ({
   const [formData, setFormData] = useState({
     NhanVienID: staffList[0]?.NhanVienID || 'NV002',
     ChiNhanh: 'HP_DONG_XOAI',
-    Ngay: new Date().toISOString().split('T')[0],
+    Ngay: todayKey(),
     NoiDung: '',
     LoaiKhoan: 'Hoa Hồng' as LoaiKhoanThuNhap,
     DoanhThu: 20000000,
@@ -294,7 +295,7 @@ export const CommissionManagement: React.FC<CommissionManagementProps> = ({
               setFormData({
                 ChiNhanh: '',
                 NhanVienID: staffList[0]?.NhanVienID || 'NV002',
-                Ngay: new Date().toISOString().split('T')[0],
+                Ngay: todayKey(),
                 NoiDung: '',
                 LoaiKhoan: 'Tiền Show',
                 DoanhThu: 20000000,
@@ -430,8 +431,8 @@ export const CommissionManagement: React.FC<CommissionManagementProps> = ({
           </label>
         </div>
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <p className="text-[11px] text-stone-500">{showPendingQueue ? 'Danh sách tất cả phiếu đang chờ duyệt trong tháng đã chọn.' : 'Chọn nhân viên và tháng/năm để xem toàn bộ hoa hồng, tiền show trong tháng.'}</p>
-          {showPendingQueue && <button type="button" onClick={() => { setShowPendingQueue(false); setSelectedStaffId(staffList[0]?.NhanVienID || ''); setSelectedDate(new Date().toISOString().slice(0, 10)); setSelectedStatus('ALL'); }} className="rounded-lg bg-stone-900 px-3 py-2 text-xs font-semibold text-white">Quay lại theo nhân viên</button>}
+          <p className="text-[11px] text-stone-500">{showPendingQueue ? 'Danh sách tất cả phiếu đang chờ duyệt (mọi tháng) để không bỏ sót phiếu cũ chưa duyệt.' : 'Chọn nhân viên và tháng/năm để xem toàn bộ hoa hồng, tiền show trong tháng.'}</p>
+          {showPendingQueue && <button type="button" onClick={() => { setShowPendingQueue(false); setSelectedStaffId(staffList[0]?.NhanVienID || ''); setSelectedDate(todayKey()); setSelectedStatus('ALL'); }} className="rounded-lg bg-stone-900 px-3 py-2 text-xs font-semibold text-white">Quay lại theo nhân viên</button>}
         </div>
       </div>
 

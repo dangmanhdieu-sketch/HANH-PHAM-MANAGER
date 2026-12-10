@@ -15,6 +15,7 @@ import {
 import type { HoaHong, NhanVien } from '../../types';
 import { DailyShowCommissionModal } from '../../components/DailyShowCommissionModal';
 import { api } from '../../api';
+import { currentMonthKey, formatMonthKeyLabel, isInMonth } from '../../utils/month';
 
 interface MyCommissionsProps {
   currentUser: NhanVien;
@@ -30,15 +31,18 @@ export const MyCommissions: React.FC<MyCommissionsProps> = ({
   const [modalOpen, setModalOpen] = useState(false);
   const [filterType, setFilterType] = useState<'ALL' | 'Tiền Show' | 'Hoa Hồng'>('ALL');
   const [filterStatus, setFilterStatus] = useState<string>('ALL');
+  // Only the selected month is shown; older months are opened by picking them.
+  const [selectedMonth, setSelectedMonth] = useState<string>(() => currentMonthKey());
   const [previewImage, setPreviewImage] = useState<string | null>(null);
   const [newClaims, setNewClaims] = useState<HoaHong[]>([]);
   const [submitNotice, setSubmitNotice] = useState<string | null>(null);
   // A successful server response may arrive while the optimistic row is still
   // in local state. Merge by immutable server ID so the same claim is never
   // displayed twice after refresh/rerender.
-  const visibleCommissionList = Array.from(
+  const allCommissionList = Array.from(
     new Map([...newClaims, ...commissionList].map((item) => [item.HoaHongID, item])).values()
   );
+  const visibleCommissionList = allCommissionList.filter((c) => isInMonth(c.Ngay, selectedMonth));
 
   // Filter list
   const filteredList = visibleCommissionList.filter((c) => {
@@ -95,8 +99,20 @@ export const MyCommissions: React.FC<MyCommissionsProps> = ({
             <Award className="w-5 h-5 text-[#bf954f]" />
             Kê khai Show & Hoa hồng
           </h1>
+          <p className="text-[11px] text-stone-500 mt-0.5">Đang xem: {formatMonthKeyLabel(selectedMonth)}</p>
         </div>
 
+        <div className="flex flex-col sm:flex-row sm:items-center gap-2">
+        <label className="flex items-center gap-2 text-xs font-semibold text-stone-600">
+          Tháng
+          <input
+            type="month"
+            value={selectedMonth}
+            max={currentMonthKey()}
+            onChange={(e) => setSelectedMonth(e.target.value || currentMonthKey())}
+            className="px-3 py-2 border border-stone-200 rounded-lg bg-white text-xs font-normal"
+          />
+        </label>
         <button
           type="button"
           onClick={() => setModalOpen(true)}
@@ -105,6 +121,7 @@ export const MyCommissions: React.FC<MyCommissionsProps> = ({
           <Plus className="w-4 h-4 text-[#c5a059]" />
           <span>KÊ KHAI MỚI</span>
         </button>
+        </div>
       </div>
 
       {submitNotice && (
@@ -228,7 +245,7 @@ export const MyCommissions: React.FC<MyCommissionsProps> = ({
                 <tr>
                   <td colSpan={7} className="px-5 py-10 text-center text-stone-400">
                     <Award className="w-8 h-8 mx-auto text-stone-300 mb-2" />
-                    Chưa có khoản tiền show hoặc hoa hồng nào. Bấm nút <strong>"Kê Khai Tiền Show / Hoa Hồng"</strong> ở trên để gửi duyệt khoản đầu tiên.
+                    Chưa có khoản tiền show hoặc hoa hồng nào trong {formatMonthKeyLabel(selectedMonth).toLowerCase()}. Bấm nút <strong>"Kê Khai Tiền Show / Hoa Hồng"</strong> ở trên để gửi duyệt khoản đầu tiên.
                   </td>
                 </tr>
               ) : (
