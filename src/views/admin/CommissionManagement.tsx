@@ -22,17 +22,21 @@ import {
 import type { HoaHong, NhanVien, LoaiKhoanThuNhap, TrangThaiHoaHong } from '../../types';
 import { ConfirmationModal } from '../../components/ConfirmationModal';
 import { api } from '../../api';
+import { useOptimisticList } from '../../utils/optimistic';
 
 interface CommissionManagementProps {
   commissionList: HoaHong[];
   staffList: NhanVien[];
   onRefresh: () => void;
+  /** Light refresh of payroll only, after an approval changed a payslip. */
+  onPayrollChanged?: () => void;
 }
 
 export const CommissionManagement: React.FC<CommissionManagementProps> = ({
   commissionList,
   staffList,
   onRefresh,
+  onPayrollChanged,
 }) => {
   const [selectedStaffId, setSelectedStaffId] = useState<string>(staffList[0]?.NhanVienID || '');
   const [selectedBranch, setSelectedBranch] = useState<string>('ALL');
@@ -46,11 +50,11 @@ export const CommissionManagement: React.FC<CommissionManagementProps> = ({
   const [customShowTask, setCustomShowTask] = useState(false);
   const [deleteConfirmHH, setDeleteConfirmHH] = useState<HoaHong | null>(null);
   const [approveConfirmHH, setApproveConfirmHH] = useState<{ hh: HoaHong; dongY: boolean } | null>(null);
-  const [approvingHH, setApprovingHH] = useState(false);
   const [approveError, setApproveError] = useState<string | null>(null);
   // Reflect a completed server-side review locally; avoid a full app-wide reload
   // (which can freeze the mobile screen when the commission ledger is large).
-  const [reviewedStatuses, setReviewedStatuses] = useState<Record<string, TrangThaiHoaHong>>({});
+  // Approve/reject shows the new status instantly and rolls back on failure.
+  const { list: currentCommissionList, run: runCommissionAction } = useOptimisticList<HoaHong>(commissionList, (item) => item.HoaHongID);
   const [previewImage, setPreviewImage] = useState<string | null>(null);
   const [cameraOpen, setCameraOpen] = useState(false);
   const [cameraError, setCameraError] = useState<string | null>(null);
@@ -126,9 +130,6 @@ export const CommissionManagement: React.FC<CommissionManagementProps> = ({
   const [formError, setFormError] = useState<string | null>(null);
 
   // Filtered list
-  const currentCommissionList = commissionList.map((hh) =>
-    reviewedStatuses[hh.HoaHongID] ? { ...hh, TrangThai: reviewedStatuses[hh.HoaHongID] } : hh
-  );
 
   const filteredList = currentCommissionList.filter((hh) => {
     // Pending review queue is global: never hide an employee's request
@@ -232,32 +233,24 @@ export const CommissionManagement: React.FC<CommissionManagementProps> = ({
   };
 
   const handleApproveAction = async () => {
-    if (!approveConfirmHH || approvingHH) return;
-    setApprovingHH(true);
+    if (!approveConfirmHH) return;
+    const { hh, dongY } = approveConfirmHH;
+    const nextStatus: TrangThaiHoaHong = dongY ? 'Đã duyệt' : 'Từ chối';
+    // Close the confirmation and show the new status immediately. The server
+    // still syncs the payslip; if it fails the row rolls back with an error.
+    setApproveConfirmHH(null);
     setApproveError(null);
-    console.info('[Commission] Admin confirmed approval action:', {
-      commissionId: approveConfirmHH.hh.HoaHongID,
-      approve: approveConfirmHH.dongY,
-    });
     try {
-      const result = await api.commission.approve(
-        approveConfirmHH.hh.HoaHongID,
-        approveConfirmHH.dongY
+      await runCommissionAction(
+        hh.HoaHongID,
+        { TrangThai: nextStatus, NgayDuyet: new Date().toISOString() },
+        () => api.commission.approve(hh.HoaHongID, dongY),
+        (result) => result?.hoahong
       );
-      console.info('[Commission] Approval API completed:', result?.message || 'OK');
-      // Only update the visible status and close the confirmation after the
-      // server confirms that the review and payroll synchronization completed.
-      const reviewedId = approveConfirmHH.hh.HoaHongID;
-      const nextStatus = approveConfirmHH.dongY ? 'Đã duyệt' : 'Từ chối';
-      setReviewedStatuses((prev) => ({ ...prev, [reviewedId]: nextStatus }));
-      setApproveConfirmHH(null);
-      setApproveError(null);
+      onPayrollChanged?.();
     } catch (err: any) {
-      const message = err?.message || 'Không thể kết nối máy chủ để duyệt hoa hồng.';
       console.error('[Commission] Approval failed:', err);
-      setApproveError(message);
-    } finally {
-      setApprovingHH(false);
+      alert(`Chưa ${dongY ? 'duyệt' : 'từ chối'} được khoản "${hh.NoiDung}" của ${hh.HoTen}: ${err?.message || 'Không thể kết nối máy chủ.'}`);
     }
   };
 
@@ -895,12 +888,10 @@ export const CommissionManagement: React.FC<CommissionManagementProps> = ({
       <ConfirmationModal
         isOpen={Boolean(approveConfirmHH)}
         onClose={() => {
-          if (approvingHH) return;
           setApproveError(null);
           setApproveConfirmHH(null);
         }}
         onConfirm={handleApproveAction}
-        loading={approvingHH}
         errorMessage={approveError}
         title={approveConfirmHH?.dongY ? 'PHÊ DUYỆT THU NHẬP' : 'TỪ CHỐI'}
         message={

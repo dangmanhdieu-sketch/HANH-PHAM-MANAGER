@@ -23,20 +23,21 @@ import {
 import type { Luong, HoaHong, NhanVien, TamUng, SystemConfig } from '../../types';
 import { ConfirmationModal } from '../../components/ConfirmationModal';
 import { api } from '../../api';
+import { useOptimisticList } from '../../utils/optimistic';
 import { CommissionManagement } from './CommissionManagement';
 
 interface PayrollManagementProps {
   payrollList: Luong[];
   commissionList: HoaHong[];
   staffList: NhanVien[];
-  onRefresh: (month?: string) => void;
+  onRefresh: (month?: string, scope?: 'payroll') => void;
   onCommissionMonthChange: (month: string) => void;
   onGenerateMonthlyPayroll: () => void;
   initialFilterStatus?: string;
 }
 
 export const PayrollManagement: React.FC<PayrollManagementProps> = ({
-  payrollList,
+  payrollList: payrollListProp,
   commissionList,
   staffList,
   onRefresh,
@@ -44,6 +45,9 @@ export const PayrollManagement: React.FC<PayrollManagementProps> = ({
   onGenerateMonthlyPayroll,
   initialFilterStatus = 'ALL',
 }) => {
+  // Approvals update the row instantly; the server result (with any payroll
+  // recomputation) replaces it when it arrives, and failures roll back.
+  const { list: payrollList, run: runPayrollAction } = useOptimisticList<Luong>(payrollListProp, (item) => item.LuongID);
   const [selectedMonth, setSelectedMonth] = useState<string>(() => {
     const now = new Date();
     return `${String(now.getMonth() + 1).padStart(2, '0')}/${now.getFullYear()}`;
@@ -83,7 +87,8 @@ export const PayrollManagement: React.FC<PayrollManagementProps> = ({
       document.body.style.overflow = previousOverflow;
     };
   }, [showTamUngModal]);
-  const [tamUngList, setTamUngList] = useState<TamUng[]>([]);
+  const [tamUngSource, setTamUngList] = useState<TamUng[]>([]);
+  const { list: tamUngList, run: runTamUngAction } = useOptimisticList<TamUng>(tamUngSource, (item) => item.TamUngID);
   const [tamUngLoading, setTamUngLoading] = useState(false);
   const [savingTamUng, setSavingTamUng] = useState(false);
   const [tamUngForm, setTamUngForm] = useState({
@@ -98,16 +103,16 @@ export const PayrollManagement: React.FC<PayrollManagementProps> = ({
   const [reviewingTamUngLoading, setReviewingTamUngLoading] = useState(false);
   const [reviewingTamUngError, setReviewingTamUngError] = useState<string | null>(null);
 
-  const loadTamUng = async () => {
-    setTamUngLoading(true);
+  const loadTamUng = async (options: { silent?: boolean } = {}) => {
+    if (!options.silent) setTamUngLoading(true);
     try {
       // Load advance requests across all months so a request is never hidden by the payroll month filter.
       const data = await api.tamUng.getAll();
       setTamUngList(data);
     } catch (err: any) {
-      alert(err.message || 'Không thể tải danh sách tạm ứng');
+      if (!options.silent) alert(err.message || 'Không thể tải danh sách tạm ứng');
     } finally {
-      setTamUngLoading(false);
+      if (!options.silent) setTamUngLoading(false);
     }
   };
 
@@ -155,20 +160,23 @@ export const PayrollManagement: React.FC<PayrollManagementProps> = ({
 
   const confirmReviewTamUng = async () => {
     if (!reviewingTamUng || reviewingTamUngLoading) return;
-    setReviewingTamUngLoading(true);
+    const item = reviewingTamUng;
+    const approve = reviewTamUngApprove;
+    // Close the dialog and show the new status right away; the server call
+    // continues in the background and rolls back with an error if it fails.
+    setReviewingTamUng(null);
     setReviewingTamUngError(null);
     try {
-      await api.tamUng.review(reviewingTamUng.TamUngID, reviewTamUngApprove);
-      await loadTamUng();
-      onRefresh(selectedMonth);
-      setReviewingTamUng(null);
-      alert(reviewTamUngApprove
-        ? 'Đã duyệt ứng lương. Khoản ứng sẽ được khấu trừ vào bảng lương kỳ tương ứng.'
-        : 'Đã từ chối yêu cầu ứng lương.');
+      await runTamUngAction(
+        item.TamUngID,
+        { TrangThai: approve ? 'Đã duyệt' : 'Từ chối', NgayDuyet: new Date().toISOString() } as Partial<TamUng>,
+        () => api.tamUng.review(item.TamUngID, approve),
+        (result) => result?.tamUng
+      );
+      void loadTamUng({ silent: true });
+      if (approve) onRefresh(selectedMonth, 'payroll');
     } catch (err: any) {
-      setReviewingTamUngError(err.message || 'Không thể xử lý yêu cầu ứng lương.');
-    } finally {
-      setReviewingTamUngLoading(false);
+      alert(`Chưa ${approve ? 'duyệt' : 'từ chối'} được ứng lương của ${item.HoTen}: ${err.message || 'Không thể xử lý yêu cầu ứng lương.'}`);
     }
   };
 
@@ -257,23 +265,37 @@ export const PayrollManagement: React.FC<PayrollManagementProps> = ({
 
   const handleApprove = async () => {
     if (!approvingLuong) return;
+    const luong = approvingLuong;
+    setApprovingLuong(null);
     try {
-      await api.payroll.approve(approvingLuong.LuongID);
-      setApprovingLuong(null);
-      onRefresh(selectedMonth);
+      // The server re-checks attendance before locking the payslip, so the
+      // amounts it returns replace the optimistic row.
+      await runPayrollAction(
+        luong.LuongID,
+        { TrangThai: 'Đã duyệt', NgayDuyet: new Date().toISOString() },
+        () => api.payroll.approve(luong.LuongID),
+        (result) => result?.luong
+      );
+      onRefresh(selectedMonth, 'payroll');
     } catch (err: any) {
-      alert(err.message || 'Không thể duyệt lương');
+      alert(`Chưa duyệt được lương của ${luong.HoTen}: ${err.message || 'Không thể duyệt lương'}`);
     }
   };
 
   const handlePay = async () => {
     if (!payingLuong) return;
+    const luong = payingLuong;
+    setPayingLuong(null);
     try {
-      await api.payroll.pay(payingLuong.LuongID);
-      setPayingLuong(null);
-      onRefresh(selectedMonth);
+      await runPayrollAction(
+        luong.LuongID,
+        { TrangThai: 'Đã thanh toán', NgayThanhToan: new Date().toISOString() },
+        () => api.payroll.pay(luong.LuongID),
+        (result) => result?.luong
+      );
+      onRefresh(selectedMonth, 'payroll');
     } catch (err: any) {
-      alert(err.message || 'Không thể thanh toán lương');
+      alert(`Chưa xác nhận thanh toán lương của ${luong.HoTen}: ${err.message || 'Không thể thanh toán lương'}`);
     }
   };
 
@@ -519,7 +541,7 @@ export const PayrollManagement: React.FC<PayrollManagementProps> = ({
       {initialFilterStatus === 'ALL' && (
         <section className="space-y-3">
           <div className="flex items-center gap-2 px-1"><DollarSign className="h-4 w-4 text-[#bf954f]" /><h2 className="font-bold text-stone-900">Quản lý hoa hồng & tiền show</h2></div>
-          <CommissionManagement commissionList={commissionList} staffList={staffList} onRefresh={onRefresh} />
+          <CommissionManagement commissionList={commissionList} staffList={staffList} onRefresh={() => onRefresh(selectedMonth)} onPayrollChanged={() => onRefresh(selectedMonth, 'payroll')} />
         </section>
       )}
 
