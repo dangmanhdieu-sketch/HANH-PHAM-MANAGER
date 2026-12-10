@@ -52,6 +52,7 @@ class AutomationManager {
 
     for (const record of dbService.getQuanLyRecords('LICH_CUOI')) {
       const data = record.DuLieu || {};
+      if (data.LuuTru === true) continue;
       if (['Đã hủy', 'Hủy', 'Hoàn thành'].includes(String(data.TrangThai || ''))) continue;
       const startAt = Date.parse(String(data.Ngay || '') + 'T' + String(data.Gio || '') + ':00+07:00');
       if (!Number.isFinite(startAt)) continue;
