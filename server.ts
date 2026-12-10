@@ -22,6 +22,8 @@ const __dirname = path.dirname(__filename);
 
 const app = express();
 const PORT = Number(process.env.PORT) || 3000;
+/** Phiên bản mẫu lịch cưới; lịch mang phiên bản thấp hơn được lưu trữ khi khởi động. */
+const WEDDING_SCHEDULE_TEMPLATE_VERSION = 2;
 const STATUSES_TASK = ['Chờ phân công', 'Đã giao', 'Đã xác nhận', 'Đang thực hiện', 'Hoàn thành', 'Đã hủy'];
 
 // Always derive the attendance day in the studio timezone, never UTC.
@@ -1061,6 +1063,9 @@ app.put('/api/vay-cuoi/:id', authenticateToken, requireAdmin, async (req: AuthRe
   }
 });
 
+/** Lịch cưới còn hiệu lực: bỏ qua lịch cũ đã được lưu trữ khi chuyển sang mẫu lịch mới. */
+const activeWeddingSchedules = () => dbService.getQuanLyRecords('LICH_CUOI').filter((record) => record.DuLieu?.LuuTru !== true);
+
 const validateWeddingSchedule = (payload: any, excludeId?: string): string | null => {
   const service = String(payload.DichVu || '').trim();
   if (!service || service.length > 120) return 'Vui lòng nhập tên dịch vụ hợp lệ (tối đa 120 ký tự).';
@@ -1081,7 +1086,7 @@ const validateWeddingSchedule = (payload: any, excludeId?: string): string | nul
 
   if (String(payload.TrangThai) === 'Đã xác nhận') {
     const lowerService = service.toLocaleLowerCase('vi');
-    if (!payload.NguoiPhuTrachID) return 'Cần chọn người phụ trách trước khi xác nhận lịch.';
+    if (!staffIds.length) return 'Cần phân công ít nhất một nhân viên hoặc thợ trước khi xác nhận lịch.';
     if ((lowerService.includes('chụp') || lowerService.includes('ảnh')) && !payload.ThoChupID) return 'Dịch vụ chụp ảnh cần có thợ chụp trước khi xác nhận.';
     if (lowerService.includes('makeup') && !payload.MakeupID) return 'Dịch vụ makeup cần có nhân viên makeup trước khi xác nhận.';
     if (lowerService.includes('quay phim') && !payload.ThoQuayID) return 'Dịch vụ quay phim cần có thợ quay trước khi xác nhận.';
@@ -1095,7 +1100,7 @@ const validateWeddingSchedule = (payload: any, excludeId?: string): string | nul
   const endAt = startAt + duration * 60 * 1000;
   const normalizePlace = (value: any) => String(value || '').trim().toLocaleLowerCase('vi');
   const assigned = new Set(staffIds);
-  const conflict = dbService.getQuanLyRecords('LICH_CUOI').find((record: any) => {
+  const conflict = activeWeddingSchedules().find((record: any) => {
     if (record.QuanLyID === excludeId || ['Đã hủy', 'Hủy'].includes(String(record.DuLieu?.TrangThai || ''))) return false;
     const otherIds = [record.DuLieu?.ThoChupID, record.DuLieu?.MakeupID, record.DuLieu?.ThoQuayID, record.DuLieu?.NguoiPhuTrachID].filter(Boolean).map(String);
     if (!otherIds.some((id: string) => assigned.has(id))) return false;
@@ -1120,50 +1125,25 @@ function syncWeddingSchedulesFromContract(contract: QuanLyRecord, actor: { HoTen
   const data = contract.DuLieu || {};
   const contractStatus = String(data.TrangThai || '');
   const activeContract = !['Đã hủy', 'Hủy'].includes(contractStatus);
-  const photoGate = Array.isArray(data.ChupCong) ? data.ChupCong.filter((x: unknown) => String(x) !== 'Không chụp') : [];
-  const weddingPhoto = Array.isArray(data.ChupTiecCuoi) ? data.ChupTiecCuoi : [];
-  const weddingVideo = Array.isArray(data.QuayPhimCuoi) ? data.QuayPhimCuoi : [];
-  const serviceType = String(data.LoaiDichVu || '').toLocaleLowerCase('vi');
-  const packageName = String(data.GoiDichVu || '').toLocaleLowerCase('vi');
-  const notes = String(data.GhiChu || '').toLocaleLowerCase('vi');
-  const dates = [
-    { side: 'Nhà trai', key: 'nha-trai', date: String(data.NgayCuoiNhaTrai || ''), address: String(data.DiaChiNhaTrai || data.DiaChi || '') },
-    { side: 'Nhà gái', key: 'nha-gai', date: String(data.NgayCuoiNhaGai || ''), address: String(data.DiaChiNhaGai || data.DiaChi || '') },
-  ];
   const desired: Array<{ key: string; service: string; date: string; address: string }> = [];
   const add = (key: string, service: string, date = '', address = '') => {
     desired.push({ key: 'AUTO:' + contract.QuanLyID + ':' + key, service, date, address });
   };
   if (activeContract) {
-    if (serviceType.includes('chụp ảnh cưới') || packageName.includes('chụp ảnh cưới') || photoGate.some((x: unknown) => String(x).toLocaleLowerCase('vi').includes('album'))) {
-      add('chup-anh-cuoi', 'Chụp ảnh cưới', String(data.NgayChupAnhCuoi || data.NgayChup || ''), String(data.DiaChi || ''));
-    }
-    if (photoGate.length) {
-      const scheduledDates = dates.filter(x => x.date);
-      if (scheduledDates.length) scheduledDates.forEach(x => add('chup-cong-' + x.key, 'Chụp ảnh cổng - ' + x.side, x.date, x.address));
-      else add('chup-cong', 'Chụp ảnh cổng', '', String(data.DiaChi || ''));
-    }
-    dates.filter(x => x.date).forEach(x => add('ngay-cuoi-' + x.key, 'Ngày cưới - ' + x.side, x.date, x.address));
-    if (serviceType.includes('trang điểm') || packageName.includes('trang điểm') || notes.includes('makeup') || notes.includes('trang điểm')) {
-      const scheduledDates = dates.filter(x => x.date);
-      if (scheduledDates.length) scheduledDates.forEach(x => add('makeup-' + x.key, 'Makeup ngày cưới - ' + x.side, x.date, x.address));
-      else add('makeup', 'Makeup ngày cưới', '', String(data.DiaChi || ''));
-    }
-    const hasReport = [...weddingPhoto, ...weddingVideo].some((x: unknown) => /phóng sự|p sự/i.test(String(x)));
-    if (hasReport) {
-      const scheduledDates = dates.filter(x => x.date);
-      if (scheduledDates.length) scheduledDates.forEach(x => add('phong-su-' + x.key, 'Chụp phóng sự cưới - ' + x.side, x.date, x.address));
-      else add('phong-su', 'Chụp phóng sự cưới', '', String(data.DiaChi || ''));
-    }
-    if (serviceType.includes('thuê váy cưới') || notes.includes('thử váy')) {
-      add('thu-vay', 'Thử váy cưới', String(data.NgayThuVay || data.NgayThu || ''), String(data.DiaChi || ''));
-    }
-    if (photoGate.some((x: unknown) => String(x).toLocaleLowerCase('vi').includes('album')) || serviceType.includes('chụp ảnh cưới')) {
-      add('giao-album', 'Giao album', String(data.NgayGiaoAlbum || data.HanGiaoAlbum || ''), String(data.DiaChi || ''));
-    }
+    // Mẫu lịch chuẩn cho mọi hợp đồng: luôn sinh đủ 6 hạng mục để Admin phân công.
+    const safeDate = (value: unknown) => /^\d{4}-\d{2}-\d{2}$/.test(String(value || '')) ? String(value) : '';
+    const brideAddress = String(data.DiaChiNhaGai || data.DiaChi || '');
+    const groomAddress = String(data.DiaChiNhaTrai || data.DiaChi || '');
+    const skipGate = Array.isArray(data.ChupCong) && data.ChupCong.length > 0 && data.ChupCong.every((x: unknown) => String(x) === 'Không chụp');
+    if (!skipGate) add('chup-cong', 'Chụp cổng', safeDate(data.NgayChupCong), brideAddress);
+    add('thu-vay', 'Thử váy', safeDate(data.NgayThuVay), String(data.DiaChi || ''));
+    add('chup-tiec', 'Chụp tiệc', safeDate(data.NgayChupTiec), groomAddress);
+    add('quay-phim', 'Quay phim', safeDate(data.NgayQuayPhim), groomAddress);
+    add('cuoi-nha-gai', 'Cưới nhà gái', safeDate(data.NgayCuoiNhaGai), brideAddress);
+    add('cuoi-nha-trai', 'Cưới nhà trai', safeDate(data.NgayCuoiNhaTrai), groomAddress);
   }
 
-  const existing = dbService.getQuanLyRecords('LICH_CUOI').filter((row) => row.DuLieu?.AutoSyncKey && String(row.DuLieu?.HopDongID || '') === contract.QuanLyID);
+  const existing = activeWeddingSchedules().filter((row) => row.DuLieu?.AutoSyncKey && String(row.DuLieu?.HopDongID || '') === contract.QuanLyID);
   const byKey = new Map(existing.map(row => [String(row.DuLieu.AutoSyncKey), row]));
   const desiredKeys = new Set(desired.map(x => x.key));
   for (const item of desired) {
@@ -1177,6 +1157,7 @@ function syncWeddingSchedulesFromContract(contract: QuanLyRecord, actor: { HoTen
       AutoGenerated: true,
       TuDongDongBo: true,
       AutoSyncKey: item.key,
+      MauLich: WEDDING_SCHEDULE_TEMPLATE_VERSION,
       HopDongID: contract.QuanLyID,
       MaHopDong: String(data.MaHopDong || ''),
       KhachHang: String(data.KhachHang || [data.TenCoDau, data.TenChuRe].filter(Boolean).join(' & ') || ''),
@@ -1218,6 +1199,26 @@ function syncWeddingSchedulesFromContract(contract: QuanLyRecord, actor: { HoTen
  * rather than duplicated. Wedding dates come only from the two date fields on
  * the contract; contract creation/signing timestamps are never used as dates.
  */
+/**
+ * Một lần khi chuyển sang mẫu lịch 6 hạng mục: lịch cũ (không mang MauLich hiện tại)
+ * được LƯU TRỮ chứ không xóa — ẩn khỏi lịch và bảng phân công nhưng vẫn nằm trong
+ * cơ sở dữ liệu để khôi phục khi cần. Chạy lại an toàn vì lịch mới đều có MauLich.
+ */
+function archiveLegacyWeddingSchedules() {
+  const actor = { HoTen: 'Hệ thống đồng bộ lịch', Email: 'system@hanhpham.local' };
+  let archived = 0;
+  for (const record of activeWeddingSchedules()) {
+    if (Number(record.DuLieu?.MauLich || 0) >= WEDDING_SCHEDULE_TEMPLATE_VERSION) continue;
+    try {
+      dbService.updateQuanLyRecord(record.QuanLyID, { LuuTru: true, LuuTruLuc: new Date().toISOString(), LuuTruLyDo: 'Thay bằng lịch mẫu mới tạo từ hợp đồng' }, actor);
+      archived += 1;
+    } catch (error: any) {
+      console.error('[Wedding Schedule Archive] Failed:', record.QuanLyID, error?.message || error);
+    }
+  }
+  console.log(`[Wedding Schedule Archive] Archived ${archived} legacy schedules.`);
+}
+
 function backfillWeddingSchedulesFromExistingContracts() {
   const actor = { HoTen: 'Hệ thống đồng bộ lịch', Email: 'system@hanhpham.local' };
   const contracts = dbService.getQuanLyRecords('HOP_DONG');
@@ -1249,10 +1250,14 @@ app.get('/api/quan-ly', authenticateToken, (req: AuthRequest, res: Response) => 
   }
 
   const moduleFilter: QuanLyModule | undefined = module ? (module as QuanLyModule) : undefined;
-  let records = dbService.getQuanLyRecords(moduleFilter);
+  let records = module === 'LICH_CUOI' ? activeWeddingSchedules() : dbService.getQuanLyRecords(moduleFilter);
   if (req.user!.Quyen !== 'Admin') {
     if (module === 'THU_VAY') return res.status(403).json({ error: 'Chỉ Admin được xem hồ sơ thử và chọn váy.' });
-    if (module === 'LICH_CUOI' && req.user!.Quyen === 'Freelancer') return res.status(403).json({ error: 'Tài khoản Freelancer không có quyền xem lịch điều phối.' });
+    // Freelancer chỉ thấy những lịch mình được Admin phân công.
+    if (module === 'LICH_CUOI' && req.user!.Quyen === 'Freelancer') {
+      const me = String(req.user!.NhanVienID);
+      records = records.filter((record) => [record.DuLieu?.ThoChupID, record.DuLieu?.MakeupID, record.DuLieu?.ThoQuayID, record.DuLieu?.NguoiPhuTrachID].map((x) => String(x || '')).includes(me));
+    }
     if (!['CONG_VIEC', 'THU_CHI', 'HOP_DONG', 'NGHI_PHEP', 'LICH_CUOI'].includes(module)) {
       return res.status(403).json({ error: 'Bạn không có quyền xem phân hệ dữ liệu này.' });
     }
@@ -1377,6 +1382,8 @@ app.post('/api/quan-ly', authenticateToken, (req: AuthRequest, res: Response) =>
       if (validationError) return res.status(409).json({ error: validationError });
       payload.NguoiTaoID = req.user!.NhanVienID;
       payload.NguoiTao = req.user!.HoTen;
+      payload.MauLich = WEDDING_SCHEDULE_TEMPLATE_VERSION;
+      delete payload.LuuTru;
     }
 
     if (module === 'THU_CHI') {
@@ -1403,7 +1410,10 @@ app.post('/api/quan-ly', authenticateToken, (req: AuthRequest, res: Response) =>
       HoTen: req.user!.HoTen,
       Email: req.user!.Email,
     });
-    if (module === 'HOP_DONG') syncWeddingSchedulesFromContract(record, { HoTen: req.user!.HoTen, Email: req.user!.Email });
+    if (module === 'HOP_DONG') {
+      try { syncWeddingSchedulesFromContract(record, { HoTen: req.user!.HoTen, Email: req.user!.Email }); }
+      catch (syncError: any) { console.error('[Wedding Schedule Sync] Contract', record.QuanLyID, syncError?.message || syncError); }
+    }
     if (module === 'LICH_CUOI') {
       const assignedIds = Array.from(new Set([payload.ThoChupID, payload.MakeupID, payload.ThoQuayID, payload.NguoiPhuTrachID].filter(Boolean).map(String)));
       for (const staffId of assignedIds) dbService.addNotification('Lịch cưới mới được phân công', `${payload.DichVu} – ${payload.KhachHang}, ngày ${payload.Ngay} lúc ${payload.Gio}. Vui lòng mở Lịch cưới & Điều phối để xác nhận.`, 'info', staffId);
@@ -1561,15 +1571,24 @@ app.put('/api/quan-ly/:id', authenticateToken, (req: AuthRequest, res: Response)
     }
 
     if (current.Module === 'LICH_CUOI' && req.user!.Quyen === 'Admin') changes.TuDongDongBo = false;
+    // Lưu danh sách người được phân công trước khi cập nhật để biết ai mới được giao.
+    const previousIds = new Set([current.DuLieu?.ThoChupID, current.DuLieu?.MakeupID, current.DuLieu?.ThoQuayID, current.DuLieu?.NguoiPhuTrachID].filter(Boolean).map(String));
     const record = dbService.updateQuanLyRecord(req.params.id, changes, {
       HoTen: req.user!.HoTen,
       Email: req.user!.Email,
     });
-    if (current.Module === 'HOP_DONG') syncWeddingSchedulesFromContract(record, { HoTen: req.user!.HoTen, Email: req.user!.Email });
+    if (current.Module === 'HOP_DONG') {
+      try { syncWeddingSchedulesFromContract(record, { HoTen: req.user!.HoTen, Email: req.user!.Email }); }
+      catch (syncError: any) { console.error('[Wedding Schedule Sync] Contract', record.QuanLyID, syncError?.message || syncError); }
+    }
     if (current.Module === 'LICH_CUOI') {
       const merged = { ...current.DuLieu, ...changes };
       const assignedIds = Array.from(new Set([merged.ThoChupID, merged.MakeupID, merged.ThoQuayID, merged.NguoiPhuTrachID].filter(Boolean).map(String)));
-      for (const staffId of assignedIds) dbService.addNotification('Lịch cưới được cập nhật', `${merged.DichVu} – ${merged.KhachHang}, ngày ${merged.Ngay} lúc ${merged.Gio}. Nội dung vừa được điều phối cập nhật.`, 'warning', staffId);
+      const when = `ngày ${merged.Ngay || 'chưa có'} lúc ${merged.Gio || 'chưa có giờ'}`;
+      for (const staffId of assignedIds) {
+        if (!previousIds.has(staffId)) dbService.addNotification('Bạn được phân công lịch mới', `${merged.DichVu} – ${merged.KhachHang}, ${when}${merged.DiaDiem ? ' tại ' + merged.DiaDiem : ''}. Mở Công việc → Lịch cưới & Điều phối để xác nhận.`, 'info', staffId);
+        else if (req.user!.Quyen === 'Admin') dbService.addNotification('Lịch cưới được cập nhật', `${merged.DichVu} – ${merged.KhachHang}, ${when}. Nội dung vừa được điều phối cập nhật.`, 'warning', staffId);
+      }
     }
     if (current.Module === 'NGHI_PHEP' && changes.TrangThai && changes.TrangThai !== current.DuLieu?.TrangThai) {
       const approved = changes.TrangThai === 'Đã duyệt';
@@ -2230,6 +2249,7 @@ async function startServer() {
   // Wait for Firestore to load its authoritative data before starting the daily Drive backup worker.
   await dbService.waitUntilReady();
   // Reconcile old contracts on startup; stable keys make this idempotent.
+  try { archiveLegacyWeddingSchedules(); } catch (error: any) { console.error('[Wedding Schedule Archive] Aborted:', error?.message || error); }
   backfillWeddingSchedulesFromExistingContracts();
   startDailyDriveBackup();
   const isProd = process.env.NODE_ENV === 'production';
