@@ -768,7 +768,7 @@ export const PayrollManagement: React.FC<PayrollManagementProps> = ({
 
       {/* Modal: Edit Luong details */}
       {editingLuong && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4 animate-fade-in">
+        <div className="fixed inset-0 z-[150] flex items-center justify-center bg-black/60 backdrop-blur-sm p-4 animate-fade-in">
           <div className="w-full max-w-lg bg-white rounded-2xl shadow-2xl border border-[#E7DFD5] overflow-hidden flex flex-col max-h-[92vh]">
             <div className="flex items-center justify-between px-4 sm:px-6 py-3 sm:py-4 border-b border-[#E7DFD5] bg-[#FAF8F5] shrink-0">
               <div>

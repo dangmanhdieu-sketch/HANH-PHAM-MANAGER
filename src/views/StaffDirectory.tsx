@@ -645,7 +645,7 @@ export const StaffDirectory: React.FC<StaffDirectoryProps> = ({
           VIETQR MODAL POPUP
          ========================================= */}
       {qrModalStaff && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-fade-in">
+        <div className="fixed inset-0 z-[150] flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-fade-in">
           <div className="bg-white rounded-3xl max-w-sm w-full p-6 border border-[#c5a059] shadow-2xl relative space-y-4 text-center">
             <button
               onClick={() => setQrModalStaff(null)}
@@ -736,7 +736,7 @@ export const StaffDirectory: React.FC<StaffDirectoryProps> = ({
       {avatarPreview && (
         <div
           onClick={() => setAvatarPreview(null)}
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm cursor-pointer"
+          className="fixed inset-0 z-[150] flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm cursor-pointer"
         >
           <div className="max-w-md w-full bg-white rounded-3xl p-4 overflow-hidden border border-[#c5a059] shadow-2xl relative text-center">
             <button

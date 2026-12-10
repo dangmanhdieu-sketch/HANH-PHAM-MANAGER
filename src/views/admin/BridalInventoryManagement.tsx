@@ -166,7 +166,7 @@ export const BridalInventoryManagement: React.FC = () => {
         </div>
       </section>
 
-      {formOpen && <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/50 p-3">
+      {formOpen && <div className="fixed inset-0 z-[165] flex items-center justify-center bg-black/50 p-3">
         <form onSubmit={submitForm} className="max-h-[92vh] w-full max-w-2xl overflow-y-auto rounded-2xl bg-white shadow-2xl">
           <div className="sticky top-0 z-10 flex items-center justify-between border-b border-stone-100 bg-white p-4"><div><h2 className="font-bold text-stone-900">{editing ? 'Cập nhật sản phẩm' : 'Thêm sản phẩm mới'}</h2><p className="text-[11px] text-stone-500">Mã QR được hệ thống tự sinh và không thay đổi</p></div><button type="button" onClick={() => setFormOpen(false)} className="rounded-lg p-2 hover:bg-stone-100"><X className="h-4 w-4"/></button></div>
           <div className="grid grid-cols-1 gap-3 p-4 sm:grid-cols-2">

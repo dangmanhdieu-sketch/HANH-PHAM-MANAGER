@@ -588,7 +588,7 @@ HẠNH PHẠM MANAGER`;
           MODAL: CREATE / EDIT STAFF (WITH BANK & PASS)
          ========================================= */}
       {modalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4 animate-fade-in">
+        <div className="fixed inset-0 z-[150] flex items-center justify-center bg-black/60 backdrop-blur-sm p-4 animate-fade-in">
           <div className="w-full max-w-2xl bg-white rounded-2xl shadow-2xl border border-[#E7DFD5] overflow-hidden flex flex-col max-h-[92vh]">
             <div className="flex items-center justify-between px-6 py-4 border-b border-[#E7DFD5] bg-[#FAF8F5]">
               <div>
@@ -908,7 +908,7 @@ HẠNH PHẠM MANAGER`;
           MODAL: CẤP TÀI KHOẢN ĐĂNG NHẬP (CREDENTIAL CARD)
          ========================================= */}
       {credentialModalStaff && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm animate-fade-in">
+        <div className="fixed inset-0 z-[150] flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm animate-fade-in">
           <div className="bg-white rounded-3xl max-w-md w-full p-6 border border-[#c5a059] shadow-2xl relative space-y-5">
             <button
               onClick={() => setCredentialModalStaff(null)}

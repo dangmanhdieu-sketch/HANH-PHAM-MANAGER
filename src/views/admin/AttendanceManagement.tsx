@@ -443,7 +443,7 @@ export const AttendanceManagement: React.FC<AttendanceManagementProps> = ({
       {/* Photo Viewer Modal */}
       {viewPhoto && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-4 animate-fade-in"
+          className="fixed inset-0 z-[150] flex items-center justify-center bg-black/80 backdrop-blur-sm p-4 animate-fade-in"
           onClick={() => setViewPhoto(null)}
         >
           <div className="relative max-w-sm w-full bg-white rounded-2xl overflow-hidden shadow-2xl p-3 border border-[#c5a059]">
