@@ -292,7 +292,7 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
                 CHẤM CÔNG CỦA TÔI
               </h3>
               <p className="text-xs text-stone-500 mt-0.5">
-                {totalWorkDays} ngày công ghi nhận
+                {totalWorkDays} ngày công tháng này
               </p>
             </div>
           </button>
@@ -339,7 +339,7 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
                 HOA HỒNG CỦA TÔI
               </h3>
               <p className="text-xs text-stone-500 mt-0.5">
-                +{totalCommissions.toLocaleString('vi-VN')} đ đã duyệt
+                +{totalCommissions.toLocaleString('vi-VN')} đ đã duyệt tháng này
               </p>
             </div>
           </button>

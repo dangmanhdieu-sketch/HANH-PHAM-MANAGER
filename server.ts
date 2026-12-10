@@ -1884,6 +1884,10 @@ app.get('/api/thongke', authenticateToken, (req: AuthRequest, res: Response) => 
   const raw = dbService.getRawData();
   const user = req.user!;
 
+  // Monthly figures cover the current month in the studio timezone only;
+  // older months are viewed from the month pickers on each screen.
+  const currentMonthPrefix = getAppTodayDate().slice(0, 8); // "YYYY-MM-"
+
   if (user.Quyen === 'Admin') {
     return res.json({
       kpis: raw.THONGKE,
@@ -1894,7 +1898,7 @@ app.get('/api/thongke', authenticateToken, (req: AuthRequest, res: Response) => 
       // commission ledger with receipt photos. Keep the 28MB ledger off the
       // initial dashboard network response.
       approvedCommissionTotal: raw.HOAHONG.reduce((sum, item) =>
-        item.TrangThai === 'Đã duyệt' ? sum + (Number(item.SoTienHoaHong) || 0) : sum, 0),
+        item.TrangThai === 'Đã duyệt' && String(item.Ngay || '').startsWith(currentMonthPrefix) ? sum + (Number(item.SoTienHoaHong) || 0) : sum, 0),
       pendingPayrollTotal: raw.LUONG.reduce((sum, item) =>
         item.TrangThai === 'Chờ duyệt' ? sum + (Number(item.ThucLanh) || 0) : sum, 0),
       automation: automationManager.getStatus(),
@@ -1906,8 +1910,8 @@ app.get('/api/thongke', authenticateToken, (req: AuthRequest, res: Response) => 
     const myHoaHong = raw.HOAHONG.filter((hh) => hh.NhanVienID === user.NhanVienID);
 
     return res.json({
-      tongNgayCong: myAttendance.filter((cc) => cc.CheckIn).length,
-      tongHoaHong: myHoaHong.filter((hh) => hh.TrangThai === 'Đã duyệt').reduce((sum, h) => sum + h.SoTienHoaHong, 0),
+      tongNgayCong: myAttendance.filter((cc) => cc.CheckIn && String(cc.Ngay || '').startsWith(currentMonthPrefix)).length,
+      tongHoaHong: myHoaHong.filter((hh) => hh.TrangThai === 'Đã duyệt' && String(hh.Ngay || '').startsWith(currentMonthPrefix)).reduce((sum, h) => sum + h.SoTienHoaHong, 0),
       luongGanNhat: myLuong[0] || null,
       todayRecord: myAttendance.find((cc) => cc.Ngay === getAppTodayDate()) || null,
     });

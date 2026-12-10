@@ -42,6 +42,7 @@ import { MyCommissions } from './views/employee/MyCommissions';
 import { MyProfile } from './views/employee/MyProfile';
 import { LeaveRequests } from './views/LeaveRequests';
 import { ThemeProvider, useTheme } from './context/ThemeContext';
+import { currentPayrollMonth, todayKey } from './utils/month';
 
 class AppErrorBoundary extends React.Component<
   { children: React.ReactNode },
@@ -232,10 +233,7 @@ function AppContent() {
             setPayrollList(await api.payroll.getAll());
             return;
           }
-          const month = commissionMonth || (() => {
-            const now = new Date();
-            return `${String(now.getMonth() + 1).padStart(2, '0')}/${now.getFullYear()}`;
-          })();
+          const month = commissionMonth || currentPayrollMonth();
           const [payroll, commission, staff] = await Promise.all([
             api.payroll.getAll(),
             api.commission.getAll(), // Admin needs all months so older pending requests remain visible.
@@ -450,8 +448,7 @@ function AppContent() {
   const handleExecuteGenerateMonthlyPayroll = async () => {
     setGeneratingPayroll(true);
     try {
-      const now = new Date();
-      const currentMonth = `${String(now.getMonth() + 1).padStart(2, '0')}/${now.getFullYear()}`;
+      const currentMonth = currentPayrollMonth();
       const res = await api.payroll.generateMonth(currentMonth);
 
       setConfirmGeneratePayrollOpen(false);
@@ -504,7 +501,7 @@ function AppContent() {
   }
 
   const isAdmin = currentUser.Quyen === 'Admin';
-  const todayStr = new Date().toISOString().split('T')[0];
+  const todayStr = todayKey();
 
   return (
     <div className={`hp-luxury-app min-h-screen bg-[#FAF8F5] text-stone-900 flex flex-col font-sans selection:bg-[#E2D4BA] ${isAdmin ? "hp-admin-shell" : "hp-employee-shell"}`} style={{ background: "linear-gradient(135deg,#fffaf3 0%,#f3e9dc 55%,#fbf7f0 100%)", color: "#302419", colorScheme: "light" }}>

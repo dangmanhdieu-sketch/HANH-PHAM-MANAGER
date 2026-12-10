@@ -2,20 +2,18 @@ import React, { useState } from 'react';
 import { Clock, Calendar, MapPin, Eye, CheckCircle, AlertTriangle } from 'lucide-react';
 import type { ChamCong } from '../../types';
 import { api } from '../../api';
+import { currentMonthKey, isInMonth } from '../../utils/month';
 
 interface MyAttendanceProps {
   attendanceList: ChamCong[];
 }
 
 export const MyAttendance: React.FC<MyAttendanceProps> = ({ attendanceList }) => {
-  const [selectedMonth, setSelectedMonth] = useState<string>('');
+  // Default to the current month (studio timezone); older months are opened by picking them.
+  const [selectedMonth, setSelectedMonth] = useState<string>(() => currentMonthKey());
   const [viewPhoto, setViewPhoto] = useState<string | null>(null);
 
-  const filteredList = attendanceList.filter((cc) => {
-    if (!selectedMonth) return true;
-    const [m, y] = selectedMonth.split('/');
-    return cc.Ngay.startsWith(`${y}-${m.padStart(2, '0')}`);
-  });
+  const filteredList = attendanceList.filter((cc) => isInMonth(cc.Ngay, selectedMonth));
 
   const totalDays = filteredList.filter((c) => c.CheckIn).length;
   const totalHours = filteredList.reduce((sum, c) => sum + (c.SoGioLam || 0), 0);
@@ -35,15 +33,13 @@ export const MyAttendance: React.FC<MyAttendanceProps> = ({ attendanceList }) =>
 
         <div className="flex items-center gap-2 text-xs">
           <span className="font-semibold text-stone-600">Chọn tháng:</span>
-          <select
+          <input
+            type="month"
             value={selectedMonth}
-            onChange={(e) => setSelectedMonth(e.target.value)}
+            max={currentMonthKey()}
+            onChange={(e) => setSelectedMonth(e.target.value || currentMonthKey())}
             className="px-3 py-2 border border-stone-200 rounded-lg focus:ring-1 focus:ring-[#bf954f] bg-white text-xs"
-          >
-            <option value="">Tất cả thời gian</option>
-            <option value="10/2026">Tháng 10/2026</option>
-            <option value="09/2026">Tháng 09/2026</option>
-          </select>
+          />
         </div>
       </div>
 

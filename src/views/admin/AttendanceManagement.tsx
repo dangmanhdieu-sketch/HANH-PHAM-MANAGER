@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import type { ChamCong, NhanVien } from '../../types';
 import { api } from '../../api';
+import { currentPayrollMonth, monthKeyToPayrollMonth, recentMonthKeys, todayKey } from '../../utils/month';
 import { useOptimisticList } from '../../utils/optimistic';
 
 interface AttendanceManagementProps {
@@ -41,8 +42,7 @@ export const AttendanceManagement: React.FC<AttendanceManagementProps> = ({
       alert(`Chưa lưu được xét duyệt cho ${cc.HoTen}: ${error?.message || 'Không thể lưu xét duyệt.'}`);
     }
   };
-  const nowLocal = new Date();
-  const todayStr = `${nowLocal.getFullYear()}-${String(nowLocal.getMonth() + 1).padStart(2, '0')}-${String(nowLocal.getDate()).padStart(2, '0')}`;
+  const todayStr = todayKey();
   // Mặc định chỉ hiển thị chấm công của ngày hiện tại; ngày khác xem bằng bộ chọn ngày.
   const [selectedDate, setSelectedDate] = useState<string>(todayStr);
   const [selectedMonth, setSelectedMonth] = useState<string>('');
@@ -145,11 +145,14 @@ export const AttendanceManagement: React.FC<AttendanceManagementProps> = ({
   // Filter attendance records
   const filteredList = attendanceList.filter((cc) => {
     const matchDate = !selectedDate || cc.Ngay === selectedDate;
+    // With neither a day nor a month picked, show the current month only so
+    // records from past months never mix into the current view.
+    const effectiveMonth = selectedMonth || (selectedDate ? '' : currentPayrollMonth());
     const matchMonth =
-      !selectedMonth ||
+      !effectiveMonth ||
       (() => {
-        const [m, y] = selectedMonth.split('/');
-        return cc.Ngay.startsWith(`${y}-${m.padStart(2, '0')}`);
+        const [m, y] = effectiveMonth.split('/');
+        return cc.Ngay.startsWith(`${y}-${m.padStart(2, '0')}-`);
       })();
     const matchStaff = selectedStaffId === 'ALL' || cc.NhanVienID === selectedStaffId;
     const matchStatus = selectedStatus === 'ALL' || cc.TrangThai === selectedStatus;
@@ -236,12 +239,9 @@ export const AttendanceManagement: React.FC<AttendanceManagementProps> = ({
             }}
             className="w-full px-3 py-2 border border-stone-200 rounded-lg focus:ring-1 focus:ring-[#bf954f] bg-white"
           >
-            <option value="">Tất cả các tháng</option>
-            {Array.from({ length: 24 }, (_, index) => {
-              const date = new Date();
-              date.setDate(1);
-              date.setMonth(date.getMonth() - index);
-              const value = `${String(date.getMonth() + 1).padStart(2, '0')}/${date.getFullYear()}`;
+            <option value="">{selectedDate ? 'Theo ngày đã chọn' : `Tháng hiện tại (${currentPayrollMonth()})`}</option>
+            {recentMonthKeys(24).map((key) => {
+              const value = monthKeyToPayrollMonth(key);
               return <option key={value} value={value}>Tháng {value}</option>;
             })}
           </select>
