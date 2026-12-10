@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import QRCode from 'qrcode';
 import { Html5Qrcode } from 'html5-qrcode';
 import { api } from '../../api';
@@ -39,6 +39,12 @@ export const BridalInventory: React.FC = () => {
   const [form, setForm] = useState<Partial<InventoryItem>>(EMPTY_FORM);
   const [saving, setSaving] = useState(false);
   const [deletingQr, setDeletingQr] = useState<string | null>(null);
+  // Optimistic UI: rows being created show instantly as placeholders; the
+  // image upload runs in the background so "Lưu" never waits on Google Drive.
+  const [pendingIds, setPendingIds] = useState<Set<string>>(() => new Set());
+  const [uploadingImage, setUploadingImage] = useState(false);
+  const [imagePreview, setImagePreview] = useState('');
+  const imageUploadRef = useRef<Promise<string> | null>(null);
   const [selected, setSelected] = useState<InventoryItem | null>(null);
   const [qrImage, setQrImage] = useState('');
   const [history, setHistory] = useState<InventoryEvent[]>([]);
@@ -215,7 +221,12 @@ img{width:50mm;height:50mm;display:block;margin:0 auto}
   const uploadImage = async (file?: File) => {
     if (!file) return;
     if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) { setError('Chỉ hỗ trợ ảnh JPG, PNG hoặc WebP.'); return; }
-    setSaving(true); setError('');
+    setUploadingImage(true); setError('');
+    let resolveUpload: (url: string) => void = () => {};
+    let rejectUpload: (error: Error) => void = () => {};
+    const uploadPromise = new Promise<string>((resolve, reject) => { resolveUpload = resolve; rejectUpload = reject; });
+    uploadPromise.catch(() => {});
+    imageUploadRef.current = uploadPromise;
     try {
       const dataUrl = await new Promise<string>((resolve, reject) => {
         const reader = new FileReader();
@@ -233,11 +244,16 @@ img{width:50mm;height:50mm;display:block;margin:0 auto}
       if (!context) throw new Error('Không xử lý được ảnh.');
       context.drawImage(image, 0, 0, canvas.width, canvas.height);
       const compressed = canvas.toDataURL('image/jpeg', 0.82);
+      setImagePreview(compressed);
       const folderKey = form.category === 'Vest' ? 'suits' : form.category === 'Áo dài' ? 'aoDai' : form.category === 'Phụ kiện' ? 'accessories' : 'dresses';
       const result = await api.inventory.uploadImage(compressed, file.name.replace(/\.[^.]+$/, '') + '.jpg', folderKey);
-      setForm(prev => ({ ...prev, imageUrl: result.imageUrl }));
-    } catch (e: any) { setError(e?.message || 'Tải ảnh lên Google Drive thất bại.'); }
-    finally { setSaving(false); }
+      if (imageUploadRef.current === uploadPromise) setForm(prev => ({ ...prev, imageUrl: result.imageUrl }));
+      resolveUpload(result.imageUrl);
+    } catch (e: any) {
+      const message = e?.message || 'Tải ảnh lên Google Drive thất bại.';
+      if (imageUploadRef.current === uploadPromise) { setError(message); setImagePreview(''); }
+      rejectUpload(new Error(message));
+    } finally { if (imageUploadRef.current === uploadPromise) setUploadingImage(false); }
   };
 
 
@@ -384,42 +400,91 @@ img{width:50mm;height:50mm;display:block;margin:0 auto}
     finally { setTryOnSaving(false); }
   };
 
-  const openCreate = () => { setEditing(null); setForm({ ...EMPTY_FORM }); setFormOpen(true); };
+  const resetImageUpload = () => { imageUploadRef.current = null; setUploadingImage(false); setImagePreview(''); };
+  const openCreate = () => { resetImageUpload(); setEditing(null); setForm({ ...EMPTY_FORM }); setFormOpen(true); };
   const openEdit = (item: InventoryItem) => {
+    resetImageUpload();
     setEditing(item);
     setForm({ ...item });
     setSelected(null);
     setFormOpen(true);
   };
-  const save = async (event: React.FormEvent) => {
+  const matchesCurrentView = (item: Partial<InventoryItem>) =>
+    cursorStack.length === 0 && !query.trim() && (!category || item.category === category) && (!status || item.status === status);
+
+  const save = (event: React.FormEvent) => {
     event.preventDefault();
-    setSaving(true);
+    if (saving) return;
     setError('');
-    try {
-      if (editing) await api.inventory.update(editing.qrCode, form);
-      else await api.inventory.create(form);
-      setFormOpen(false);
-      await load(null);
-      setCursorStack([]);
-    } catch (e: any) {
-      setError(e?.message || 'Không lưu được sản phẩm.');
-    } finally { setSaving(false); }
+    const snapshot = { ...form };
+    const editingItem = editing;
+    const pendingUpload = imageUploadRef.current;
+    const preview = imagePreview;
+    // Close the form right away; the server round trip happens in the background.
+    setFormOpen(false);
+    imageUploadRef.current = null; setUploadingImage(false); setImagePreview('');
+
+    if (editingItem) {
+      const previous = items.find(x => x.qrCode === editingItem.qrCode) || editingItem;
+      const optimistic: InventoryItem = { ...previous, ...snapshot, imageUrl: preview || snapshot.imageUrl || previous.imageUrl, updatedAt: new Date().toISOString() } as InventoryItem;
+      setItems(current => current.map(x => x.qrCode === editingItem.qrCode ? optimistic : x));
+      setPendingIds(current => new Set(current).add(previous.id));
+      void (async () => {
+        try {
+          const imageUrl = pendingUpload ? await pendingUpload : snapshot.imageUrl;
+          const saved = await api.inventory.update(editingItem.qrCode, { ...snapshot, imageUrl });
+          setItems(current => current.map(x => x.qrCode === editingItem.qrCode ? saved : x));
+        } catch (e: any) {
+          setItems(current => current.map(x => x.qrCode === editingItem.qrCode ? previous : x));
+          setError((e?.message || 'Không lưu được sản phẩm.') + ' Đã hoàn tác thay đổi của ' + editingItem.qrCode + '.');
+        } finally {
+          setPendingIds(current => { const next = new Set(current); next.delete(previous.id); return next; });
+        }
+      })();
+      return;
+    }
+
+    const tempId = 'pending-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8);
+    const placeholder: InventoryItem = {
+      ...(EMPTY_FORM as InventoryItem), ...snapshot,
+      id: tempId, qrCode: 'Đang tạo mã...', name: 'Đang tạo...', status: 'Có sẵn',
+      imageUrl: preview || snapshot.imageUrl || '', createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(),
+    } as InventoryItem;
+    const showInList = matchesCurrentView(placeholder);
+    if (showInList) setItems(current => [placeholder, ...current]);
+    setPendingIds(current => new Set(current).add(tempId));
+    void (async () => {
+      try {
+        const imageUrl = pendingUpload ? await pendingUpload : snapshot.imageUrl;
+        const created = await api.inventory.create({ ...snapshot, imageUrl });
+        if (showInList) setItems(current => current.map(x => x.id === tempId ? created : x));
+        else setError('Đã tạo ' + created.qrCode + '. Sản phẩm không nằm trong bộ lọc hiện tại.');
+      } catch (e: any) {
+        setItems(current => current.filter(x => x.id !== tempId));
+        setError((e?.message || 'Không tạo được sản phẩm.') + ' Vui lòng thử lại, thông tin vừa nhập đã được giữ lại.');
+        setEditing(null); setForm(snapshot); setFormOpen(true);
+      } finally {
+        setPendingIds(current => { const next = new Set(current); next.delete(tempId); return next; });
+      }
+    })();
   };
 
   const deleteItem = async (item: InventoryItem) => {
     const confirmed = window.confirm(`Bạn có chắc muốn xóa sản phẩm "${item.name}" (${item.qrCode}) khỏi kho? Thao tác này không thể hoàn tác.`);
     if (!confirmed) return;
-    setDeletingQr(item.qrCode);
     setError('');
+    // Remove immediately; put it back in the same position if the server refuses.
+    const index = items.findIndex(x => x.qrCode === item.qrCode);
+    setItems(current => current.filter(x => x.qrCode !== item.qrCode));
+    if (selected?.qrCode === item.qrCode) setSelected(null);
+    setDeletingQr(item.qrCode);
     try {
       await api.inventory.delete(item.qrCode);
-      if (selected?.qrCode === item.qrCode) setSelected(null);
-      await load(null);
-      setCursorStack([]);
     } catch (e: any) {
-      setError(e?.message || 'Không xóa được sản phẩm.');
+      if (index >= 0) setItems(current => current.some(x => x.qrCode === item.qrCode) ? current : [...current.slice(0, index), item, ...current.slice(index)]);
+      setError((e?.message || 'Không xóa được sản phẩm.') + ' Sản phẩm ' + item.qrCode + ' vẫn còn trong kho.');
     } finally {
-      setDeletingQr(null);
+      setDeletingQr(current => current === item.qrCode ? null : current);
     }
   };
 
@@ -479,11 +544,11 @@ img{width:50mm;height:50mm;display:block;margin:0 auto}
             <tbody className="divide-y divide-stone-100">
               {loading ? <tr><td colSpan={5} className="p-8 text-center text-stone-400">Đang tải kho...</td></tr> :
                 items.length === 0 ? <tr><td colSpan={6} className="p-8 text-center text-stone-400">Chưa có sản phẩm. Hãy thêm sản phẩm đầu tiên.</td></tr> :
-                items.map(item => <tr key={item.id} onClick={() => setSelected(item)} className="cursor-pointer hover:bg-[#FAF8F5]">
+                items.map(item => { const pending = pendingIds.has(item.id); return <tr key={item.id} onClick={() => { if (!pending) setSelected(item); }} className={pending ? 'animate-pulse bg-[#FBF6EC]/60' : 'cursor-pointer hover:bg-[#FAF8F5]'}>
                   <td className="p-3"><div className="flex items-center gap-3">{item.imageUrl ? <img src={getDisplayImageUrl(item.imageUrl)} className="h-12 w-10 rounded-lg object-cover" alt={item.name}/> : <div className="flex h-12 w-10 items-center justify-center rounded-lg bg-stone-100"><Shirt size={18} className="text-stone-400"/></div>}<div><p className="font-semibold text-stone-900">{item.name}</p><p className="text-xs text-stone-400">{item.description || item.collection || item.category}</p><p className="mt-1 text-[11px] font-semibold text-[#9A7138]">Khách đã chọn: {allTryOnHistory.reduce((total, record) => total + ((Array.isArray(record.DuLieu?.SanPhamVay) ? record.DuLieu.SanPhamVay : []).some((p: any) => String(p.MaQR || p.qrCode || '').toUpperCase() === item.qrCode.toUpperCase()) ? 1 : 0), 0)} lượt</p></div></div></td>
                   <td className="p-3 font-mono text-xs text-[#a97d3e]">{item.qrCode}</td><td className="p-3">{item.category}</td><td className="p-3">{item.description || '—'}</td>
-                  <td className="p-3"><div className="flex items-center justify-between gap-2"><span className="rounded-full bg-stone-100 px-2.5 py-1 text-xs font-semibold">{item.status}</span><button type="button" disabled={deletingQr===item.qrCode} onClick={(event)=>{event.stopPropagation();void deleteItem(item);}} title="Xóa sản phẩm" aria-label={`Xóa ${item.name}`} className="rounded-lg border border-rose-200 p-2 text-rose-600 hover:bg-rose-50 disabled:opacity-40"><Trash2 size={16}/></button></div></td>
-                </tr>)}
+                  <td className="p-3"><div className="flex items-center justify-between gap-2"><span className="rounded-full bg-stone-100 px-2.5 py-1 text-xs font-semibold">{item.status}</span><button type="button" disabled={pending || deletingQr===item.qrCode} onClick={(event)=>{event.stopPropagation();void deleteItem(item);}} title="Xóa sản phẩm" aria-label={`Xóa ${item.name}`} className="rounded-lg border border-rose-200 p-2 text-rose-600 hover:bg-rose-50 disabled:opacity-40"><Trash2 size={16}/></button></div></td>
+                </tr>; })}
             </tbody>
           </table>
         </div>
@@ -564,7 +629,8 @@ img{width:50mm;height:50mm;display:block;margin:0 auto}
           <label className="text-xs font-semibold text-stone-600 sm:col-span-2">Ảnh sản phẩm — tải thẳng lên Google Drive
             <input type="file" accept="image/jpeg,image/png,image/webp" onChange={e=>void uploadImage(e.target.files?.[0])} className="mt-1 w-full rounded-lg border p-3 text-sm"/>
             <span className="mt-1 block text-[11px] font-normal text-stone-400">Ảnh tự nén còn tối đa 1600px, lưu trong Drive chung. Tối đa 8 MB sau nén.</span>
-            {form.imageUrl && <img src={form.imageUrl} alt="Ảnh xem trước" className="mt-2 h-36 rounded-xl object-contain bg-stone-50"/>}
+            {(imagePreview || form.imageUrl) && <img src={imagePreview || getDisplayImageUrl(form.imageUrl)} alt="Ảnh xem trước" className="mt-2 h-36 rounded-xl object-contain bg-stone-50"/>}
+            {uploadingImage && <span className="mt-1 block text-[11px] font-normal text-[#9A7138]">Đang tải ảnh lên Drive ở chế độ nền — có thể bấm Lưu ngay, không cần chờ.</span>}
           </label>
           <label className="text-xs font-semibold text-stone-600">Vị trí hiện tại<input value={form.location || 'Kho chính'} onChange={e=>setForm({...form,location:e.target.value})} placeholder="Ví dụ: Kho A - Kệ 2" className="mt-1 w-full rounded-lg border p-3 text-sm"/></label>
           <label className="text-xs font-semibold text-stone-600">Ghi chú vị trí<input value={form.locationNote || ''} onChange={e=>setForm({...form,locationNote:e.target.value})} placeholder="Ví dụ: Khu váy ren, tầng 1" className="mt-1 w-full rounded-lg border p-3 text-sm"/></label>
