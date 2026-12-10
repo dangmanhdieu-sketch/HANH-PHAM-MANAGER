@@ -920,8 +920,8 @@ export const BusinessModule: React.FC<Props> = ({ module, staffList, currentUser
         const receipts = receiptRecords.filter((receipt) => String(receipt.DuLieu?.Loai || '').toUpperCase() === 'THU' && (String(receipt.DuLieu?.HopDongQuanLyID || '') === String(selectedContract.QuanLyID) || String(receipt.DuLieu?.HopDongID || receipt.DuLieu?.MaHopDong || '') === code));
         const money = (n: unknown) => Number(n || 0).toLocaleString('vi-VN') + ' đ';
         const field = (label: string, value: unknown) => <div className="rounded-xl border border-stone-200 bg-white p-3"><div className="text-[11px] uppercase tracking-wide text-stone-600">{label}</div><div className="mt-1 text-sm font-semibold text-stone-800 break-words">{String(value || '—')}</div></div>;
-        return <div className="fixed inset-0 z-[90] bg-stone-100 text-stone-800 overflow-y-auto">
-          <div className="max-w-6xl mx-auto p-4 sm:p-8 space-y-6">
+        return <div className="hp-contract-detail-overlay fixed inset-0 z-[162] bg-stone-100 text-stone-800 overflow-y-auto overscroll-contain">
+          <div className="max-w-6xl mx-auto p-4 sm:p-8 pt-[max(1rem,env(safe-area-inset-top))] sm:pt-8 pb-[calc(2rem+env(safe-area-inset-bottom))] space-y-6">
             <div className="flex items-center justify-start">
               <button type="button" onClick={() => setSelectedContract(null)} className="inline-flex items-center gap-2 text-sm text-stone-600 hover:text-stone-950"><X className="w-4 h-4"/> Quay lại danh sách hợp đồng</button>
             </div>

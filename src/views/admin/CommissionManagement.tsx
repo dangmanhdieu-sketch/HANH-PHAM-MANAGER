@@ -566,7 +566,7 @@ export const CommissionManagement: React.FC<CommissionManagementProps> = ({
 
       {/* Modal: Admin creates Show Fee or Commission */}
       {modalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4 animate-fade-in">
+        <div className="fixed inset-0 z-[150] flex items-center justify-center bg-black/60 backdrop-blur-sm p-4 animate-fade-in">
           <div className="w-full max-w-lg bg-white rounded-2xl shadow-2xl border border-[#E7DFD5] overflow-hidden flex flex-col max-h-[92vh]">
             <div className="flex items-center justify-between px-6 py-4 border-b border-[#E7DFD5] bg-[#FAF8F5]">
               <h3 className="text-base font-bold font-bridal text-stone-900 uppercase">
@@ -834,7 +834,7 @@ export const CommissionManagement: React.FC<CommissionManagementProps> = ({
       {/* Proof Image Modal */}
       {previewImage && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-4 animate-fade-in"
+          className="fixed inset-0 z-[150] flex items-center justify-center bg-black/80 backdrop-blur-sm p-4 animate-fade-in"
           onClick={() => setPreviewImage(null)}
         >
           <div className="relative max-w-md w-full bg-white rounded-2xl overflow-hidden shadow-2xl p-2 border border-[#c5a059]">
@@ -847,7 +847,7 @@ export const CommissionManagement: React.FC<CommissionManagementProps> = ({
       )}
       {/* Camera capture modal */}
       {cameraOpen && (
-        <div className="fixed inset-0 z-[80] flex items-center justify-center bg-black/70 backdrop-blur-sm p-4">
+        <div className="fixed inset-0 z-[160] flex items-center justify-center bg-black/70 backdrop-blur-sm p-4">
           <div className="w-full max-w-xl bg-white rounded-2xl overflow-hidden shadow-2xl">
             <div className="flex items-center justify-between px-5 py-4 border-b border-stone-200">
               <h3 className="font-bold text-stone-900">CHỤP ẢNH CHỨNG TỪ</h3>

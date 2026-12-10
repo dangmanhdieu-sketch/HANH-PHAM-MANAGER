@@ -84,7 +84,7 @@ export const ConfirmationModal: React.FC<ConfirmationModalProps> = ({
     <div
       className={fullScreen
         ? "fixed inset-0 z-[2147483647] flex w-screen items-stretch justify-center overflow-hidden bg-[#F8F5EF]"
-        : "fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4 animate-fade-in"}
+        : "fixed inset-0 z-[150] flex items-center justify-center bg-black/60 backdrop-blur-sm p-4 animate-fade-in"}
       style={fullScreen ? {
         position: 'fixed',
         top: 0,
