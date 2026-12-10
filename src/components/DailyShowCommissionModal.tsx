@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import type { LoaiKhoanThuNhap, NhanVien } from '../types';
 import { readImageFileCompressed } from '../utils/image';
+import { SHOW_TASK_PRICES, SHOW_70_PERCENT_TASKS, getShowTaskPreset } from '../utils/showPricing';
 
 interface DailyShowCommissionModalProps {
   isOpen: boolean;
@@ -67,22 +68,8 @@ export const DailyShowCommissionModal: React.FC<DailyShowCommissionModalProps> =
 
   if (!isOpen) return null;
 
-  // Bảng giá công việc show thống nhất với màn hình Admin
-  const quickShowTypes = [
-    { label: 'MK đám hỏi, rước dâu, nhà thờ', fee: 800000 },
-    { label: 'MK cô dâu Đám cưới', fee: 1000000 },
-    { label: 'MK chụp cổng 1c', fee: 300000 },
-    { label: 'MK chụp cổng 2c', fee: 500000 },
-    { label: 'MK tiệc tại tiệm', fee: 300000 },
-    { label: 'MK tiệc tại nhà khách', fee: 300000 },
-    { label: 'MK bà sui', fee: 500000 },
-    { label: 'Chụp TT Máy lẻ', fee: 1200000 },
-    { label: 'Chụp TT máy Tặng', fee: 500000 },
-    { label: 'Chụp PS máy Lẻ', fee: 2000000 },
-    { label: 'Chụp PS Kèm Máy TT', fee: 1500000 },
-    { label: 'Quay PS', fee: 3500000 },
-    { label: 'Quay TT', fee: 2500000 },
-  ];
+  // Bảng giá công việc show thống nhất với màn hình Admin và máy chủ
+  const quickShowTypes = SHOW_TASK_PRICES;
 
   // Preset quick selections for commission contracts
   const quickCommissionTypes = [
@@ -96,8 +83,9 @@ export const DailyShowCommissionModal: React.FC<DailyShowCommissionModalProps> =
   const calculatedCommission = Math.round((doanhThu * tyLe) / 100);
 
   // Ba hạng mục này chỉ nhận 70% mức tiền show khai báo
-  const show70PercentTasks = ['MK tiệc tại tiệm', 'MK tiệc tại nhà khách', 'MK bà sui'];
-  const isShow70Percent = loaiKhoan === 'Tiền Show' && show70PercentTasks.includes(tenDichVu);
+  const isShow70Percent = loaiKhoan === 'Tiền Show' && !showTaskCustom && SHOW_70_PERCENT_TASKS.includes(tenDichVu);
+  // Giá được khóa khi chọn hạng mục có sẵn; chỉ mục "Khác" được tự nhập số tiền.
+  const isPriceLocked = loaiKhoan === 'Tiền Show' && !showTaskCustom;
 
   // Số tiền đề nghị duyệt thực tế; các hạng mục còn lại nhận 100%
   const finalAmount = loaiKhoan === 'Tiền Show'
@@ -122,6 +110,11 @@ export const DailyShowCommissionModal: React.FC<DailyShowCommissionModalProps> =
     }
     if (!tenDichVu.trim()) {
       setFormError('Vui lòng nhập tên dịch vụ hoặc nội dung công việc.');
+      return;
+    }
+
+    if (showTaskCustom && getShowTaskPreset(tenDichVu)) {
+      setFormError('Công việc này đã có giá cố định. Vui lòng chọn trong danh sách chi tiết công việc.');
       return;
     }
 
@@ -261,7 +254,7 @@ export const DailyShowCommissionModal: React.FC<DailyShowCommissionModalProps> =
                     if (preset) {
                       setTenDichVu(preset.label);
                       setTienShow(preset.fee);
-                    } else if (selected === 'Khác') {
+                    } else {
                       setTenDichVu('');
                       setTienShow(0);
                     }
@@ -334,10 +327,20 @@ export const DailyShowCommissionModal: React.FC<DailyShowCommissionModalProps> =
                 step="50000"
                 required
                 value={tienShow || ''}
-                placeholder="Chọn công việc để tự điền giá hoặc nhập số tiền"
-                onChange={(e) => setTienShow(e.target.value === '' ? 0 : Number(e.target.value))}
-                className="w-full px-3 py-2.5 bg-white border border-stone-200 rounded-xl font-mono text-sm font-semibold text-stone-900 focus:ring-1 focus:ring-[#bf954f]"
+                readOnly={isPriceLocked}
+                aria-readonly={isPriceLocked}
+                placeholder={isPriceLocked ? 'Chọn công việc để tự điền giá' : 'Nhập số tiền cho công việc khác'}
+                onChange={(e) => {
+                  if (isPriceLocked) return;
+                  setTienShow(e.target.value === '' ? 0 : Number(e.target.value));
+                }}
+                className={`w-full px-3 py-2.5 border border-stone-200 rounded-xl font-mono text-sm font-semibold text-stone-900 focus:ring-1 focus:ring-[#bf954f] ${isPriceLocked ? 'bg-stone-100 cursor-not-allowed' : 'bg-white'}`}
               />
+              <p className="text-[11px] text-stone-500">
+                {isPriceLocked
+                  ? 'Giá theo bảng giá công việc, không thể thay đổi. Chọn "Khác" nếu cần nhập số tiền riêng.'
+                  : 'Công việc khác: nhập số tiền show cần thanh toán.'}
+              </p>
 
             </div>
           ) : (
