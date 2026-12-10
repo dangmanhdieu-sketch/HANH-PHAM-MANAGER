@@ -17,6 +17,7 @@ export type PrinterProtocol = 'escpos' | 'tspl';
 export type LabelPreset = { id: string; label: string; widthMm: number; heightMm: number; protocol: PrinterProtocol };
 
 export const LABEL_PRESETS: LabelPreset[] = [
+  { id: 'tag30x20', label: 'Tem dán 30 × 20mm (PUTY PT-51DC)', widthMm: 30, heightMm: 20, protocol: 'tspl' },
   { id: 'roll58', label: 'Giấy cuộn 58mm (máy in hóa đơn)', widthMm: 48, heightMm: 40, protocol: 'escpos' },
   { id: 'tag50x30', label: 'Tem dán 50 × 30mm', widthMm: 50, heightMm: 30, protocol: 'tspl' },
   { id: 'tag40x30', label: 'Tem dán 40 × 30mm', widthMm: 40, heightMm: 30, protocol: 'tspl' },
@@ -74,7 +75,29 @@ export const renderLabelCanvas = async (item: LabelItem, preset: LabelPreset) =>
   const meta = [item.category, item.size ? 'Size ' + item.size : ''].filter(Boolean).join(' · ');
   const landscape = width / height > 1.25;
 
-  if (landscape) {
+  if (landscape && preset.heightMm <= 25) {
+    // Tem nhỏ 30×20mm: QR trái, bên phải là mã chia 2 dòng chữ to để dễ đọc.
+    const m = DOTS_PER_MM;
+    const qrSize = height - m * 3;
+    const qrUrl = await QRCode.toDataURL(item.qrCode, { width: qrSize, margin: 0, errorCorrectionLevel: 'M' });
+    const qrTop = Math.round((height - qrSize) / 2);
+    ctx.drawImage(await loadImage(qrUrl), m, qrTop, qrSize, qrSize);
+    const x = m * 2 + qrSize;
+    const textWidth = width - x - Math.round(m / 2);
+    const [head, ...rest] = String(item.name || item.qrCode).split('-');
+    const tail = rest.join('-');
+    ctx.textAlign = 'left'; ctx.textBaseline = 'top';
+    ctx.font = 'bold 13px Arial, sans-serif';
+    ctx.fillText(fitText(ctx, 'HẠNH PHẠM', textWidth), x, qrTop);
+    ctx.font = 'bold 22px Arial, sans-serif';
+    ctx.fillText(fitText(ctx, tail ? head : '', textWidth), x, qrTop + 22);
+    ctx.font = 'bold 34px Arial, sans-serif';
+    ctx.fillText(fitText(ctx, tail || head, textWidth), x, qrTop + 48);
+    if (item.size) {
+      ctx.font = 'bold 15px Arial, sans-serif';
+      ctx.fillText(fitText(ctx, 'Size ' + item.size, textWidth), x, qrTop + qrSize - 15);
+    }
+  } else if (landscape) {
     // Tem ngang: QR bên trái, chữ bên phải.
     const qrSize = height - pad * 2;
     const qrUrl = await QRCode.toDataURL(item.qrCode, { width: qrSize, margin: 0, errorCorrectionLevel: 'M' });
@@ -246,9 +269,10 @@ export const labelFiles = async (items: LabelItem[], settings: PrinterSettings) 
   const files: File[] = [];
   for (const item of items) {
     const canvas = await renderLabelCanvas(item, preset);
-    // Phóng 2 lần để app máy in co lại vẫn nét.
+    // Phóng to để app máy in co lại vẫn nét.
+    const scale = canvas.width < 320 ? 4 : 2;
     const big = document.createElement('canvas');
-    big.width = canvas.width * 2; big.height = canvas.height * 2;
+    big.width = canvas.width * scale; big.height = canvas.height * scale;
     const ctx = big.getContext('2d')!;
     ctx.imageSmoothingEnabled = false;
     ctx.drawImage(canvas, 0, 0, big.width, big.height);

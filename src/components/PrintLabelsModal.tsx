@@ -90,7 +90,7 @@ export const PrintLabelsModal: React.FC<Props> = ({ items, onClose }) => {
             {printerName && <button type="button" disabled={busy} onClick={() => void printBluetooth(true)} className="w-full rounded-lg border px-3 py-2 text-xs font-semibold text-stone-600 disabled:opacity-50">Chọn máy in khác</button>}
           </>}
           <button type="button" disabled={busy} onClick={() => void share()} className={`inline-flex w-full items-center justify-center gap-2 rounded-lg px-3 py-3 text-sm font-bold disabled:opacity-50 ${bluetooth ? 'border border-[#c5a059] bg-[#FBF7F0] text-[#7a5a28]' : 'bg-stone-900 text-white'}`}>
-            {ios ? <Share2 size={16} /> : <Printer size={16} />} {ios ? 'Chia sẻ tem sang app PUTY' : 'Lưu ảnh tem (in bằng app PUTY)'}
+            {ios ? <Share2 size={16} /> : <Printer size={16} />} {ios ? 'Chia sẻ tem (lưu ảnh để in bằng app Puty)' : 'Lưu ảnh tem (in bằng app PUTY)'}
           </button>
         </div>
 
@@ -101,7 +101,13 @@ export const PrintLabelsModal: React.FC<Props> = ({ items, onClose }) => {
           {bluetooth
             ? <p>Lần đầu: bật máy in PUTY, bật Bluetooth và Vị trí trên điện thoại, bấm nút đen rồi chọn tên máy in trong danh sách. Không cần ghép đôi trong Cài đặt trước.</p>
             : ios
-              ? <p>iPhone không cho trang web kết nối Bluetooth trực tiếp. Bấm Chia sẻ, chọn app của máy in PUTY (hoặc Lưu hình ảnh rồi mở trong app PUTY) để in đúng khổ tem.</p>
+              ? <>
+                  <p className="font-semibold text-stone-700">Cách in trên iPhone (iPhone không cho web nối Bluetooth trực tiếp):</p>
+                  <p>1. Cài app <a href="https://apps.apple.com/app/id1301128796" target="_blank" rel="noreferrer" className="font-semibold text-[#7a5a28] underline">Puty Printer</a>, mở app và kết nối máy PT-51DC ngay trong app (không ghép đôi trong Cài đặt iPhone).</p>
+                  <p>2. Trong app, đặt khổ giấy {preset.widthMm} × {preset.heightMm}mm.</p>
+                  <p>3. Quay lại đây bấm "Chia sẻ tem", chọn "Lưu hình ảnh" (hoặc chọn thẳng app Puty nếu có).</p>
+                  <p>4. Trong app Puty chọn in ảnh, chọn ảnh tem vừa lưu, kéo ảnh vừa khung rồi in.</p>
+                </>
               : <p>Trình duyệt này không hỗ trợ Bluetooth. Trên Android hãy mở app bằng Chrome để in thẳng; hoặc lưu ảnh tem rồi in bằng app PUTY.</p>}
           {items.length > 1 && <p>Sẽ in {items.length} tem liên tiếp, mỗi sản phẩm một tem.</p>}
         </div>
