@@ -161,7 +161,7 @@ function AppContent() {
 
   // Load only the data needed by the active screen. This avoids downloading
   // every business table on login, tab changes, and after small edits.
-  const refreshTabData = useCallback(async (tab: string, commissionMonth?: string) => {
+  const refreshTabData = useCallback(async (tab: string, commissionMonth?: string, scope?: 'payroll') => {
     if (!currentUser) return;
 
     const loadNotifications = async () => {
@@ -226,6 +226,12 @@ function AppContent() {
           return;
         }
         case 'luong': {
+          // After an approval only payslips change: skip re-downloading the
+          // whole commission ledger and staff list (with photos).
+          if (scope === 'payroll') {
+            setPayrollList(await api.payroll.getAll());
+            return;
+          }
           const month = commissionMonth || (() => {
             const now = new Date();
             return `${String(now.getMonth() + 1).padStart(2, '0')}/${now.getFullYear()}`;
@@ -242,6 +248,10 @@ function AppContent() {
         }
         case 'luongchoduyet':
         case 'dathanhtoan': {
+          if (scope === 'payroll') {
+            setPayrollList(await api.payroll.getAll());
+            return;
+          }
           const [payroll, staff] = await Promise.all([
             api.payroll.getAll(),
             api.staff.getAll(),
@@ -582,7 +592,7 @@ function AppContent() {
                 payrollList={payrollList}
                 commissionList={commissionList}
                 staffList={staffList}
-                onRefresh={(month) => refreshTabData(currentTab, month)}
+                onRefresh={(month, scope) => refreshTabData(currentTab, month, scope)}
                 onCommissionMonthChange={handleCommissionMonthChange}
                 onGenerateMonthlyPayroll={() => setConfirmGeneratePayrollOpen(true)}
               />
@@ -593,7 +603,7 @@ function AppContent() {
                 payrollList={payrollList}
                 commissionList={commissionList}
                 staffList={staffList}
-                onRefresh={(month) => refreshTabData(currentTab, month)}
+                onRefresh={(month, scope) => refreshTabData(currentTab, month, scope)}
                 onCommissionMonthChange={handleCommissionMonthChange}
                 onGenerateMonthlyPayroll={() => setConfirmGeneratePayrollOpen(true)}
                 initialFilterStatus="Chờ duyệt"
@@ -605,7 +615,7 @@ function AppContent() {
                 payrollList={payrollList}
                 commissionList={commissionList}
                 staffList={staffList}
-                onRefresh={(month) => refreshTabData(currentTab, month)}
+                onRefresh={(month, scope) => refreshTabData(currentTab, month, scope)}
                 onCommissionMonthChange={handleCommissionMonthChange}
                 onGenerateMonthlyPayroll={() => setConfirmGeneratePayrollOpen(true)}
                 initialFilterStatus="Đã thanh toán"

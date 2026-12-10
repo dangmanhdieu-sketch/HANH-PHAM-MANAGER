@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { CalendarDays, Check, Clock3, FileText, RefreshCw, X, Trash2 } from 'lucide-react';
 import { api } from '../api';
+import { useOptimisticList } from '../utils/optimistic';
 import type { NhanVien, QuanLyRecord } from '../types';
 
 interface LeaveRequestsProps {
@@ -17,7 +18,9 @@ const statusClass = (status: string) => status === 'Đã duyệt'
     : 'bg-amber-50 text-amber-700';
 
 export const LeaveRequests: React.FC<LeaveRequestsProps> = ({ currentUser, isAdmin, onRefresh }) => {
-  const [records, setRecords] = useState<QuanLyRecord[]>([]);
+  const [recordSource, setRecords] = useState<QuanLyRecord[]>([]);
+  // Approve/reject updates the card instantly and rolls back if saving fails.
+  const { list: records, run: runLeaveAction } = useOptimisticList<QuanLyRecord>(recordSource, (item) => item.QuanLyID);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [loaiNghi, setLoaiNghi] = useState('Nghỉ phép năm');
@@ -27,8 +30,8 @@ export const LeaveRequests: React.FC<LeaveRequestsProps> = ({ currentUser, isAdm
   const [ghiChu, setGhiChu] = useState('');
   const [reviewNotes, setReviewNotes] = useState<Record<string, string>>({});
 
-  const load = useCallback(async () => {
-    setLoading(true);
+  const load = useCallback(async (options: { silent?: boolean } = {}) => {
+    if (!options.silent) setLoading(true);
     try {
       const data = await api.quanLy.getAll('NGHI_PHEP');
       setRecords(data.sort((a, b) => String(b.DuLieu?.NgayGui || b.TaoLuc).localeCompare(String(a.DuLieu?.NgayGui || a.TaoLuc))));
@@ -84,18 +87,19 @@ export const LeaveRequests: React.FC<LeaveRequestsProps> = ({ currentUser, isAdm
   };
 
   const review = async (record: QuanLyRecord, status: 'Đã duyệt' | 'Từ chối') => {
-    setSaving(true);
+    const ghiChuAdmin = reviewNotes[record.QuanLyID] || '';
     try {
-      await api.quanLy.update(record.QuanLyID, {
-        TrangThai: status,
-        GhiChuAdmin: reviewNotes[record.QuanLyID] || '',
-      });
-      await load();
-      await onRefresh();
+      await runLeaveAction(
+        record.QuanLyID,
+        { DuLieu: { ...(record.DuLieu || {}), TrangThai: status, GhiChuAdmin: ghiChuAdmin } } as Partial<QuanLyRecord>,
+        () => api.quanLy.update(record.QuanLyID, { TrangThai: status, GhiChuAdmin: ghiChuAdmin }),
+        (updated) => (updated && updated.QuanLyID ? updated : undefined)
+      );
+      // Sync in the background; the card already shows the result.
+      void load({ silent: true });
+      void Promise.resolve(onRefresh()).catch((refreshError) => console.error('Làm mới sau duyệt nghỉ phép thất bại:', refreshError));
     } catch (error: any) {
       alert(error?.message || 'Không cập nhật được đơn nghỉ phép.');
-    } finally {
-      setSaving(false);
     }
   };
 

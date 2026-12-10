@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import type { ChamCong, NhanVien } from '../../types';
 import { api } from '../../api';
+import { useOptimisticList } from '../../utils/optimistic';
 
 interface AttendanceManagementProps {
   attendanceList: ChamCong[];
@@ -21,10 +22,25 @@ interface AttendanceManagementProps {
 }
 
 export const AttendanceManagement: React.FC<AttendanceManagementProps> = ({
-  attendanceList,
+  attendanceList: attendanceListProp,
   staffList,
   onRefresh,
 }) => {
+  // Reviewing an explanation updates the row at once; the server copy replaces
+  // it when saved, without re-downloading the whole attendance history.
+  const { list: attendanceList, run: runAttendanceAction } = useOptimisticList<ChamCong>(attendanceListProp, (item) => item.ChamCongID);
+  const reviewExplanation = async (cc: ChamCong, decision: 'Chấp nhận' | 'Không chấp nhận', note: string) => {
+    try {
+      await runAttendanceAction(
+        cc.ChamCongID,
+        { KetQuaGiaiTrinh: decision, GhiChuDuyet: note, NgayDuyetGiaiTrinh: new Date().toISOString() },
+        () => api.attendance.reviewExplanation(cc.ChamCongID, decision, note),
+        (result) => result?.record
+      );
+    } catch (error: any) {
+      alert(`Chưa lưu được xét duyệt cho ${cc.HoTen}: ${error?.message || 'Không thể lưu xét duyệt.'}`);
+    }
+  };
   const nowLocal = new Date();
   const todayStr = `${nowLocal.getFullYear()}-${String(nowLocal.getMonth() + 1).padStart(2, '0')}-${String(nowLocal.getDate()).padStart(2, '0')}`;
   // Mặc định chỉ hiển thị chấm công của ngày hiện tại; ngày khác xem bằng bộ chọn ngày.
@@ -402,13 +418,11 @@ export const AttendanceManagement: React.FC<AttendanceManagementProps> = ({
                         <div className="mt-2 flex flex-wrap gap-1">
                           <button type="button" onClick={async () => {
                             const note = window.prompt('Ghi chú xét duyệt (không bắt buộc):') || '';
-                            try { await api.attendance.reviewExplanation(cc.ChamCongID, 'Chấp nhận', note); onRefresh(); }
-                            catch (error: any) { alert(error?.message || 'Không thể lưu xét duyệt.'); }
+                            void reviewExplanation(cc, 'Chấp nhận', note);
                           }} className="rounded bg-emerald-50 px-2 py-1 text-[10px] font-semibold text-emerald-700">Chấp nhận</button>
                           <button type="button" onClick={async () => {
                             const note = window.prompt('Lý do không chấp nhận (không bắt buộc):') || '';
-                            try { await api.attendance.reviewExplanation(cc.ChamCongID, 'Không chấp nhận', note); onRefresh(); }
-                            catch (error: any) { alert(error?.message || 'Không thể lưu xét duyệt.'); }
+                            void reviewExplanation(cc, 'Không chấp nhận', note);
                           }} className="rounded bg-rose-50 px-2 py-1 text-[10px] font-semibold text-rose-700">Không chấp nhận</button>
                         </div>
                       )}

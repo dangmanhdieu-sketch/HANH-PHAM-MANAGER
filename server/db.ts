@@ -1263,6 +1263,146 @@ class DatabaseService {
     });
   }
 
+
+  /**
+   * Fast path for routine mutations (approvals, small edits): commit every
+   * changed small table plus all record-level deltas in ONE lease-checked
+   * Firestore transaction instead of 2-5 sequential transactions. Each
+   * transaction is a lease read + commit round-trip to Firestore, so merging
+   * them is what makes an approval return quickly. Document shapes are
+   * identical to the sequential path, so loading is unaffected.
+   *
+   * Returns false (nothing written) when the mutation is too large for one
+   * transaction; the caller then uses the sequential path.
+   */
+  private async tryPersistCombinedMutation(
+    changedTables: readonly (typeof this.firestoreTables)[number][]
+  ): Promise<boolean> {
+    if (!this.firestore) return false;
+    const rootRef = this.firestore.collection(this.firestoreCollection).doc(this.firestoreDocument);
+    const PART_SIZE = 200000;
+    const MAX_WRITES = 450; // Firestore allows 500 writes per transaction.
+    const MAX_BYTES = 7 * 1024 * 1024; // Request limit is 10 MiB.
+
+    type DeltaCheckpointTable = 'HOAHONG' | 'QUAN_LY' | 'CHAMCONG';
+    const tableWrites: Array<{ table: FirestoreTableName; data: any; jsonString: boolean; snapshot: string }> = [];
+    let totalBytes = 0;
+    for (const table of changedTables) {
+      const value = (this.db as any)[table];
+      if (value === undefined) continue;
+      const snapshot = JSON.stringify(value);
+      const serialized = JSON.stringify(sanitizeFirestoreValue(value));
+      const bytes = Buffer.byteLength(serialized, 'utf8');
+      if (bytes > 150000) {
+        // Same rule as persistToFirestoreNow: only tables that fit a single
+        // document are stored inline. Chunked tables use the sequential path.
+        const buffer = Buffer.from(serialized, 'utf8');
+        const encodedLength = Math.min(buffer.toString('base64').length, gzipSync(buffer).toString('base64').length);
+        if (encodedLength > PART_SIZE) return false;
+      }
+      totalBytes += bytes;
+      const jsonString = table === 'QUAN_LY' && bytes <= 150000;
+      tableWrites.push({ table, data: jsonString ? serialized : JSON.parse(serialized), jsonString, snapshot });
+    }
+
+    type DeltaWrite = {
+      ref: FirebaseFirestore.DocumentReference;
+      payload: (updatedAt: string) => Record<string, any>;
+      id: string;
+      deleted: boolean;
+      snapshot?: string;
+      dirtyIds: Set<string>;
+      deletedIds: Set<string>;
+      records: Array<Record<string, any>>;
+      idField: string;
+      hoaHong: boolean;
+    };
+    const deltaWrites: DeltaWrite[] = [];
+    const groups = [
+      { collectionName: 'hoaHongMutations', dirtyIds: this.hoaHongDirtyIds, deletedIds: this.hoaHongDeletedIds, records: this.db.HOAHONG as any[], idField: 'HoaHongID' },
+      { collectionName: 'chamCongMutations', dirtyIds: this.chamCongDirtyIds, deletedIds: this.chamCongDeletedIds, records: this.db.CHAMCONG as any[], idField: 'ChamCongID' },
+      { collectionName: 'auditLogMutations', dirtyIds: this.auditDirtyIds, deletedIds: new Set<string>(), records: this.db.AUDIT_LOG as any[], idField: 'LogID' },
+      { collectionName: 'quanLyMutations', dirtyIds: this.quanLyDirtyIds, deletedIds: this.quanLyDeletedIds, records: this.db.QUAN_LY as any[], idField: 'QuanLyID' },
+    ];
+    for (const group of groups) {
+      if (group.dirtyIds.size === 0 && group.deletedIds.size === 0) continue;
+      const collection = rootRef.collection(group.collectionName);
+      const byId = new Map(group.records.map((record) => [String(record[group.idField]), record]));
+      const hoaHong = group.collectionName === 'hoaHongMutations';
+      for (const id of group.dirtyIds) {
+        const record = byId.get(id);
+        // Missing records and oversized commissions keep the existing
+        // sequential handling (pruning/erroring) unchanged.
+        if (!record) return false;
+        const snapshot = JSON.stringify(record);
+        const sanitized = sanitizeFirestoreValue(record);
+        let stored: any;
+        if (hoaHong) {
+          stored = JSON.stringify(sanitized);
+          if (Buffer.byteLength(stored, 'utf8') > 350000) return false;
+        } else {
+          stored = JSON.parse(JSON.stringify(sanitized));
+          if (group.collectionName === 'quanLyMutations') stored = JSON.stringify(restoreFirestoreValue(stored));
+        }
+        totalBytes += typeof stored === 'string' ? stored.length : snapshot.length;
+        deltaWrites.push({
+          ref: collection.doc(id),
+          payload: (updatedAt) => ({ deleted: false, record: stored, updatedAt }),
+          id, deleted: false, snapshot, hoaHong,
+          dirtyIds: group.dirtyIds, deletedIds: group.deletedIds, records: group.records, idField: group.idField,
+        });
+      }
+      for (const id of group.deletedIds) {
+        deltaWrites.push({
+          ref: collection.doc(id),
+          payload: (updatedAt) => ({ deleted: true, updatedAt }),
+          id, deleted: true, hoaHong,
+          dirtyIds: group.dirtyIds, deletedIds: group.deletedIds, records: group.records, idField: group.idField,
+        });
+      }
+    }
+
+    if (tableWrites.length === 0 && deltaWrites.length === 0) return true;
+    if (tableWrites.length + deltaWrites.length + 1 > MAX_WRITES || totalBytes > MAX_BYTES) return false;
+
+    const committedAt = new Date().toISOString();
+    await this.firestore.runTransaction(async (transaction) => {
+      await this.assertFirestoreWriterLease(transaction);
+      for (const item of tableWrites) {
+        const checkpoint = this.firestoreDeltaCheckpoints[item.table as DeltaCheckpointTable];
+        const extra = checkpoint ? { deltaCheckpoint: checkpoint } : {};
+        const tableRef = rootRef.collection('tables').doc(item.table);
+        transaction.set(tableRef, item.jsonString
+          ? { storage: 'json-string', dataJson: item.data, updatedAt: committedAt, ...extra }
+          : { data: item.data, updatedAt: committedAt, ...extra }, { merge: false });
+      }
+      if (tableWrites.length > 0) {
+        transaction.set(rootRef, {
+          __schemaVersion: 3,
+          __updatedAt: committedAt,
+          __storage: 'Firestore split tables',
+        }, { merge: true });
+      }
+      for (const item of deltaWrites) transaction.set(item.ref, item.payload(committedAt), { merge: false });
+    });
+
+    // Mark only what was actually committed as clean. A record changed again
+    // by a request that arrived while this transaction was in flight stays
+    // dirty so the next save persists its newer content.
+    for (const item of tableWrites) this.firestorePersistedSnapshots[item.table] = item.snapshot;
+    for (const item of deltaWrites) {
+      if (item.deleted) {
+        const stillDeleted = !item.records.some((record) => String(record[item.idField]) === item.id);
+        if (stillDeleted) item.deletedIds.delete(item.id);
+        if (item.hoaHong) this.hoaHongPersistedSnapshots.delete(item.id);
+        continue;
+      }
+      const current = item.records.find((record) => String(record[item.idField]) === item.id);
+      if (current && JSON.stringify(current) === item.snapshot) item.dirtyIds.delete(item.id);
+      if (item.hoaHong && item.snapshot) this.hoaHongPersistedSnapshots.set(item.id, item.snapshot);
+    }
+    return true;
+  }
   private async persistToFirestoreNow(
     tablesToWrite: readonly (typeof this.firestoreTables)[number][] = this.firestoreTables,
     deltaCheckpoints: Partial<Record<'HOAHONG' | 'QUAN_LY' | 'CHAMCONG', string>> = {}
@@ -1498,16 +1638,22 @@ class DatabaseService {
         const diffMs = Date.now() - diffStartedAt;
         const hoaHongChanged = this.hoaHongDirtyIds.size > 0 || this.hoaHongDeletedIds.size > 0;
         const persistStartedAt = Date.now();
-        if (changedTables.length > 0) {
-          await this.persistToFirestoreNow(changedTables);
+        // One transaction for the whole mutation when it fits; otherwise the
+        // original sequential path (chunked tables, huge batches, edge cases).
+        const combined = await this.tryPersistCombinedMutation(changedTables);
+        if (!combined) {
+          if (changedTables.length > 0) {
+            await this.persistToFirestoreNow(changedTables);
+          }
+          if (hoaHongChanged) await this.persistHoaHongMutationDeltas();
+          if (this.chamCongDirtyIds.size > 0 || this.chamCongDeletedIds.size > 0) await this.persistRecordMutationDeltas('chamCongMutations', this.chamCongDirtyIds, this.chamCongDeletedIds, this.db.CHAMCONG as any, 'ChamCongID');
+          if (this.auditDirtyIds.size > 0) await this.persistRecordMutationDeltas('auditLogMutations', this.auditDirtyIds, new Set<string>(), this.db.AUDIT_LOG as any, 'LogID');
+          if (this.quanLyDirtyIds.size > 0 || this.quanLyDeletedIds.size > 0) await this.persistRecordMutationDeltas('quanLyMutations', this.quanLyDirtyIds, this.quanLyDeletedIds, this.db.QUAN_LY as any, 'QuanLyID');
         }
-        if (hoaHongChanged) await this.persistHoaHongMutationDeltas();
-        if (this.chamCongDirtyIds.size > 0 || this.chamCongDeletedIds.size > 0) await this.persistRecordMutationDeltas('chamCongMutations', this.chamCongDirtyIds, this.chamCongDeletedIds, this.db.CHAMCONG as any, 'ChamCongID');
-        if (this.auditDirtyIds.size > 0) await this.persistRecordMutationDeltas('auditLogMutations', this.auditDirtyIds, new Set<string>(), this.db.AUDIT_LOG as any, 'LogID');
-        if (this.quanLyDirtyIds.size > 0 || this.quanLyDeletedIds.size > 0) await this.persistRecordMutationDeltas('quanLyMutations', this.quanLyDirtyIds, this.quanLyDeletedIds, this.db.QUAN_LY as any, 'QuanLyID');
         console.info('[PERF] firestore-mutation-save', {
           queueWaitMs,
           diffMs,
+          combinedTransaction: combined,
           persistMs: Date.now() - persistStartedAt,
           totalMs: Date.now() - requestStartedAt,
           changedTables,

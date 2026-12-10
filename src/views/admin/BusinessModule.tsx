@@ -5,6 +5,7 @@ import { Plus, Search, Trash2, Edit3, Save, X, FileText, CheckSquare, Wallet, Up
 import { HanhPhamLogo } from '../../components/HanhPhamLogo';
 import type { NhanVien, QuanLyModule, QuanLyRecord } from '../../types';
 import { api } from '../../api';
+import { useOptimisticList } from '../../utils/optimistic';
 
 interface FieldConfig {
   key: string;
@@ -140,7 +141,10 @@ export const BusinessModule: React.FC<Props> = ({ module, staffList, currentUser
   const [studioConfig, setStudioConfig] = useState<{ DiaChi: string; Hotline: string } | null>(null);
   const Icon = config.icon;
 
-  const [records, setRecords] = useState<QuanLyRecord[]>([]);
+  const [recordSource, setRecords] = useState<QuanLyRecord[]>([]);
+  // Approving a voucher / changing a contract status shows the result at once
+  // and rolls back if the server refuses it.
+  const { list: records, run: runRecordAction } = useOptimisticList<QuanLyRecord>(recordSource, (item) => item.QuanLyID);
   const [receiptRecords, setReceiptRecords] = useState<QuanLyRecord[]>([]);
   const [contractRecords, setContractRecords] = useState<QuanLyRecord[]>([]);
   const [search, setSearch] = useState('');
@@ -164,9 +168,9 @@ export const BusinessModule: React.FC<Props> = ({ module, staffList, currentUser
   const contractPrintRef = useRef<HTMLElement | null>(null);
   const [downloadingJpeg, setDownloadingJpeg] = useState(false);
 
-  const loadRecords = async () => {
+  const loadRecords = async (options: { silent?: boolean } = {}) => {
     try {
-      setLoading(true);
+      if (!options.silent) setLoading(true);
       const data = await api.quanLy.getAll(module);
       // Hiển thị dữ liệu hợp đồng ngay sau khi tải xong.
       // Không chạy cập nhật trạng thái hoặc tạo phiếu thu hàng loạt trong luồng tải màn hình.
@@ -182,10 +186,22 @@ export const BusinessModule: React.FC<Props> = ({ module, staffList, currentUser
         setContractRecords(contracts.filter((r) => !['Đã hủy', 'Hủy'].includes(String(r.DuLieu?.TrangThai || ''))));
       }
     } catch (error: any) {
-      alert(error?.message || 'Không thể tải dữ liệu.');
+      if (!options.silent) alert(error?.message || 'Không thể tải dữ liệu.');
     } finally {
-      setLoading(false);
+      if (!options.silent) setLoading(false);
     }
+  };
+
+  const applyRecordChange = async (record: QuanLyRecord, changes: Record<string, any>) => {
+    await runRecordAction(
+      record.QuanLyID,
+      { DuLieu: { ...(record.DuLieu || {}), ...changes } } as Partial<QuanLyRecord>,
+      () => api.quanLy.update(record.QuanLyID, changes),
+      (updated) => (updated && updated.QuanLyID ? updated : undefined)
+    );
+    // Background sync only: no full-list spinner after an approval.
+    void loadRecords({ silent: true });
+    void Promise.resolve(onRefresh()).catch((refreshError) => console.error('Làm mới sau duyệt thất bại:', refreshError));
   };
 
   useEffect(() => {
@@ -494,7 +510,7 @@ export const BusinessModule: React.FC<Props> = ({ module, staffList, currentUser
       if (!next) return;
       if (!['Đã xác nhận','Đang thực hiện','Hoàn thành','Đã hủy'].includes(next)) { alert('Trạng thái không hợp lệ.'); return; }
       const reason = next === 'Đã hủy' ? window.prompt('Lý do hủy hợp đồng:') : '';
-      try { await api.quanLy.update(record.QuanLyID, { TrangThai: next, ...(next === 'Đã hủy' ? { LyDoHuy: reason || '', NguoiHuy: currentUser?.HoTen || '', ThoiGianHuy: new Date().toISOString() } : {}) }); await loadRecords(); onRefresh(); } catch (error:any) { alert(error?.message || 'Không thể cập nhật hợp đồng.'); }
+      try { await applyRecordChange(record, { TrangThai: next, ...(next === 'Đã hủy' ? { LyDoHuy: reason || '', NguoiHuy: currentUser?.HoTen || '', ThoiGianHuy: new Date().toISOString() } : {}) }); } catch (error:any) { alert(error?.message || 'Không thể cập nhật hợp đồng.'); }
       return;
     }
     if (module !== 'THU_CHI' || getStatus(record) === 'Đã duyệt' || getStatus(record) === 'Đã thanh toán và duyệt') return;
@@ -502,12 +518,10 @@ export const BusinessModule: React.FC<Props> = ({ module, staffList, currentUser
     if (isExpense && !window.confirm('Xác nhận đã thanh toán khoản chi này và duyệt phiếu? Sau khi xác nhận, phiếu sẽ biến mất khỏi danh sách của nhân viên.')) return;
     if (!isExpense && !window.confirm('Duyệt phiếu thu này?')) return;
     try {
-      await api.quanLy.update(record.QuanLyID, {
+      await applyRecordChange(record, {
         TrangThaiDuyet: isExpense ? 'Đã thanh toán và duyệt' : 'Đã duyệt',
         ...(isExpense ? { DaThanhToan: true, NgayThanhToan: getTodayLocal(), NguoiThanhToan: currentUser?.HoTen || 'Admin', NguoiDuyet: currentUser?.HoTen || 'Admin' } : {}),
       });
-      await loadRecords();
-      onRefresh();
     } catch (error: any) {
       alert(error?.message || 'Không thể duyệt phiếu.');
     }
