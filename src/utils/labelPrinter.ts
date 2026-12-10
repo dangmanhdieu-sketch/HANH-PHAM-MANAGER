@@ -1,0 +1,284 @@
+import QRCode from 'qrcode';
+
+/**
+ * In tem QR cho kho váy trên máy in nhiệt Bluetooth (PUTY và các máy cùng loại).
+ *
+ * - Android (Chrome/Edge): kết nối thẳng qua Web Bluetooth và gửi ảnh tem dạng
+ *   raster theo lệnh ESC/POS (máy in giấy cuộn) hoặc TSPL (máy in tem có khe hở).
+ * - iPhone/iPad: Safari không hỗ trợ Web Bluetooth, nên tem được xuất thành ảnh PNG
+ *   đúng khổ giấy và mở bảng Chia sẻ để gửi sang app của máy in.
+ *
+ * Tem được vẽ thành ảnh (canvas) nên tiếng Việt có dấu luôn in đúng, không phụ
+ * thuộc bảng mã ký tự của máy in.
+ */
+
+export type LabelItem = { qrCode: string; name: string; category?: string; size?: string };
+export type PrinterProtocol = 'escpos' | 'tspl';
+export type LabelPreset = { id: string; label: string; widthMm: number; heightMm: number; protocol: PrinterProtocol };
+
+export const LABEL_PRESETS: LabelPreset[] = [
+  { id: 'roll58', label: 'Giấy cuộn 58mm (máy in hóa đơn)', widthMm: 48, heightMm: 40, protocol: 'escpos' },
+  { id: 'tag50x30', label: 'Tem dán 50 × 30mm', widthMm: 50, heightMm: 30, protocol: 'tspl' },
+  { id: 'tag40x30', label: 'Tem dán 40 × 30mm', widthMm: 40, heightMm: 30, protocol: 'tspl' },
+  { id: 'tag50x50', label: 'Tem dán 50 × 50mm', widthMm: 50, heightMm: 50, protocol: 'tspl' },
+];
+
+export type PrinterSettings = { presetId: string; protocol: PrinterProtocol };
+const SETTINGS_KEY = 'hp.labelPrinter.v1';
+const DOTS_PER_MM = 8; // 203 dpi, chuẩn của máy in nhiệt PUTY
+
+export const loadPrinterSettings = (): PrinterSettings => {
+  try {
+    const raw = JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}');
+    const preset = LABEL_PRESETS.find(p => p.id === raw?.presetId) || LABEL_PRESETS[0];
+    const protocol: PrinterProtocol = raw?.protocol === 'tspl' || raw?.protocol === 'escpos' ? raw.protocol : preset.protocol;
+    return { presetId: preset.id, protocol };
+  } catch {
+    return { presetId: LABEL_PRESETS[0].id, protocol: LABEL_PRESETS[0].protocol };
+  }
+};
+export const savePrinterSettings = (settings: PrinterSettings) => {
+  try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings)); } catch { /* bộ nhớ trình duyệt bị chặn: bỏ qua */ }
+};
+export const presetOf = (settings: PrinterSettings) => LABEL_PRESETS.find(p => p.id === settings.presetId) || LABEL_PRESETS[0];
+
+export const isIOSDevice = () => /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+export const supportsBluetoothPrint = () => typeof navigator !== 'undefined' && !!(navigator as any).bluetooth && window.isSecureContext;
+
+const loadImage = (src: string) => new Promise<HTMLImageElement>((resolve, reject) => {
+  const image = new Image();
+  image.onload = () => resolve(image);
+  image.onerror = () => reject(new Error('Không tạo được ảnh mã QR.'));
+  image.src = src;
+});
+
+const fitText = (ctx: CanvasRenderingContext2D, text: string, maxWidth: number) => {
+  if (ctx.measureText(text).width <= maxWidth) return text;
+  let value = text;
+  while (value.length > 1 && ctx.measureText(value + '…').width > maxWidth) value = value.slice(0, -1);
+  return value + '…';
+};
+
+/** Vẽ một tem trắng đen đúng kích thước điểm in của máy (8 điểm/mm). */
+export const renderLabelCanvas = async (item: LabelItem, preset: LabelPreset) => {
+  const width = Math.round(preset.widthMm * DOTS_PER_MM);
+  const height = Math.round(preset.heightMm * DOTS_PER_MM);
+  const canvas = document.createElement('canvas');
+  canvas.width = width; canvas.height = height;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('Trình duyệt không hỗ trợ tạo ảnh tem.');
+  ctx.fillStyle = '#FFFFFF'; ctx.fillRect(0, 0, width, height);
+  ctx.fillStyle = '#000000';
+  ctx.imageSmoothingEnabled = false;
+  const pad = 2 * DOTS_PER_MM;
+  const meta = [item.category, item.size ? 'Size ' + item.size : ''].filter(Boolean).join(' · ');
+  const landscape = width / height > 1.25;
+
+  if (landscape) {
+    // Tem ngang: QR bên trái, chữ bên phải.
+    const qrSize = height - pad * 2;
+    const qrUrl = await QRCode.toDataURL(item.qrCode, { width: qrSize, margin: 0, errorCorrectionLevel: 'M' });
+    ctx.drawImage(await loadImage(qrUrl), pad, pad, qrSize, qrSize);
+    const x = pad * 2 + qrSize;
+    const textWidth = width - x - pad;
+    ctx.textAlign = 'left'; ctx.textBaseline = 'top';
+    ctx.font = 'bold 16px Arial, sans-serif';
+    ctx.fillText(fitText(ctx, 'HẠNH PHẠM', textWidth), x, pad);
+    ctx.font = 'bold 26px Arial, sans-serif';
+    ctx.fillText(fitText(ctx, item.name || item.qrCode, textWidth), x, pad + 30);
+    ctx.font = '18px Arial, sans-serif';
+    if (meta) ctx.fillText(fitText(ctx, meta, textWidth), x, pad + 68);
+    ctx.font = 'bold 18px monospace';
+    ctx.fillText(fitText(ctx, item.qrCode, textWidth), x, height - pad - 20);
+  } else {
+    // Tem dọc / giấy cuộn: chữ trên, QR giữa, mã dưới.
+    ctx.textAlign = 'center'; ctx.textBaseline = 'top';
+    ctx.font = 'bold 18px Arial, sans-serif';
+    ctx.fillText(fitText(ctx, 'HẠNH PHẠM LUXURY BRIDAL', width - pad * 2), width / 2, pad);
+    const bottomBlock = meta ? 62 : 36;
+    const qrSize = Math.min(width - pad * 2, height - pad * 2 - 28 - bottomBlock);
+    const qrUrl = await QRCode.toDataURL(item.qrCode, { width: qrSize, margin: 0, errorCorrectionLevel: 'M' });
+    const qrTop = pad + 26;
+    ctx.drawImage(await loadImage(qrUrl), Math.round((width - qrSize) / 2), qrTop, qrSize, qrSize);
+    ctx.font = 'bold 24px monospace';
+    ctx.fillText(fitText(ctx, item.qrCode, width - pad * 2), width / 2, qrTop + qrSize + 6);
+    if (meta) {
+      ctx.font = '18px Arial, sans-serif';
+      ctx.fillText(fitText(ctx, meta, width - pad * 2), width / 2, qrTop + qrSize + 36);
+    }
+  }
+  return canvas;
+};
+
+/** Chuyển canvas thành ma trận 1 bit (1 = điểm đen), mỗi hàng đệm đủ byte. */
+const toMonochrome = (canvas: HTMLCanvasElement) => {
+  const ctx = canvas.getContext('2d')!;
+  const { width, height } = canvas;
+  const pixels = ctx.getImageData(0, 0, width, height).data;
+  const bytesPerRow = Math.ceil(width / 8);
+  const bits = new Uint8Array(bytesPerRow * height);
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const i = (y * width + x) * 4;
+      const luminance = pixels[i] * 0.299 + pixels[i + 1] * 0.587 + pixels[i + 2] * 0.114;
+      const dark = pixels[i + 3] > 128 && luminance < 160;
+      if (dark) bits[y * bytesPerRow + (x >> 3)] |= 0x80 >> (x & 7);
+    }
+  }
+  return { bits, bytesPerRow, height };
+};
+
+const concat = (parts: Uint8Array[]) => {
+  const total = parts.reduce((sum, part) => sum + part.length, 0);
+  const out = new Uint8Array(total);
+  let offset = 0;
+  for (const part of parts) { out.set(part, offset); offset += part.length; }
+  return out;
+};
+const ascii = (text: string) => new TextEncoder().encode(text);
+
+/** ESC/POS: in ảnh bằng lệnh GS v 0, chia thành dải nhỏ để máy không tràn bộ đệm. */
+export const buildEscPos = (canvas: HTMLCanvasElement) => {
+  const { bits, bytesPerRow, height } = toMonochrome(canvas);
+  const parts: Uint8Array[] = [new Uint8Array([0x1b, 0x40]), new Uint8Array([0x1b, 0x61, 0x01])];
+  const band = 64;
+  for (let y = 0; y < height; y += band) {
+    const rows = Math.min(band, height - y);
+    parts.push(new Uint8Array([0x1d, 0x76, 0x30, 0x00, bytesPerRow & 0xff, bytesPerRow >> 8, rows & 0xff, rows >> 8]));
+    parts.push(bits.subarray(y * bytesPerRow, (y + rows) * bytesPerRow));
+  }
+  parts.push(new Uint8Array([0x1b, 0x64, 0x04])); // đẩy giấy 4 dòng để xé tem
+  return concat(parts);
+};
+
+/** TSPL: lệnh của máy in tem có khe hở (bit 0 = điểm đen). */
+export const buildTspl = (canvas: HTMLCanvasElement, preset: LabelPreset) => {
+  const { bits, bytesPerRow, height } = toMonochrome(canvas);
+  const inverted = bits.map(byte => byte ^ 0xff);
+  return concat([
+    ascii(`SIZE ${preset.widthMm} mm,${preset.heightMm} mm\r\nGAP 2 mm,0 mm\r\nDIRECTION 1\r\nCLS\r\nBITMAP 0,0,${bytesPerRow},${height},0,`),
+    inverted,
+    ascii('\r\nPRINT 1,1\r\n'),
+  ]);
+};
+
+// Các dịch vụ BLE phổ biến của máy in nhiệt giá rẻ (PUTY, GOOJPRT, Xprinter...).
+const PRINTER_SERVICES = [
+  '000018f0-0000-1000-8000-00805f9b34fb',
+  'e7810a71-73ae-499d-8c15-faa9aef0c3f2',
+  '49535343-fe7d-4ae5-8fa9-9fafd205e455',
+  '0000ff00-0000-1000-8000-00805f9b34fb',
+  '0000ffe0-0000-1000-8000-00805f9b34fb',
+  '0000fee7-0000-1000-8000-00805f9b34fb',
+  '0000ae30-0000-1000-8000-00805f9b34fb',
+  '0000ff12-0000-1000-8000-00805f9b34fb',
+];
+
+let cachedDevice: any = null;
+let cachedCharacteristic: any = null;
+
+const findWritableCharacteristic = async (server: any) => {
+  const services = await server.getPrimaryServices();
+  for (const service of services) {
+    let characteristics: any[] = [];
+    try { characteristics = await service.getCharacteristics(); } catch { continue; }
+    const writable = characteristics.find(c => c.properties.writeWithoutResponse) || characteristics.find(c => c.properties.write);
+    if (writable) return writable;
+  }
+  throw new Error('Đã kết nối nhưng không tìm thấy kênh in trên máy này. Hãy gửi tên mẫu máy in cho quản trị app.');
+};
+
+const connect = async (forceChoose: boolean) => {
+  const bluetooth = (navigator as any).bluetooth;
+  if (!bluetooth) throw new Error('Trình duyệt này không kết nối được Bluetooth. Trên Android hãy mở app bằng Chrome; trên iPhone hãy dùng nút "Chia sẻ tem".');
+  if (!forceChoose && cachedDevice && cachedCharacteristic && cachedDevice.gatt?.connected) return cachedCharacteristic;
+  if (forceChoose || !cachedDevice) {
+    try {
+      cachedDevice = await bluetooth.requestDevice({ acceptAllDevices: true, optionalServices: PRINTER_SERVICES });
+    } catch (error: any) {
+      if (error?.name === 'NotFoundError') throw new Error('Chưa chọn máy in. Hãy bật máy in PUTY, bật Bluetooth và Vị trí trên điện thoại rồi thử lại.');
+      throw error;
+    }
+  }
+  const server = await cachedDevice.gatt.connect();
+  cachedCharacteristic = await findWritableCharacteristic(server);
+  return cachedCharacteristic;
+};
+
+const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+
+const send = async (characteristic: any, data: Uint8Array) => {
+  const chunk = 180;
+  const noResponse = !!characteristic.properties.writeWithoutResponse && typeof characteristic.writeValueWithoutResponse === 'function';
+  for (let offset = 0; offset < data.length; offset += chunk) {
+    const slice = data.slice(offset, offset + chunk);
+    if (noResponse) { await characteristic.writeValueWithoutResponse(slice); await sleep(12); }
+    else await characteristic.writeValue(slice);
+  }
+};
+
+export const connectedPrinterName = () => (cachedDevice?.gatt?.connected ? String(cachedDevice.name || 'Máy in Bluetooth') : '');
+
+/** In một hoặc nhiều tem qua Bluetooth. Trả về số tem đã gửi. */
+export const printLabelsBluetooth = async (items: LabelItem[], settings: PrinterSettings, options: { chooseDevice?: boolean; onProgress?: (done: number, total: number) => void } = {}) => {
+  if (!items.length) return 0;
+  const preset = presetOf(settings);
+  let characteristic = await connect(!!options.chooseDevice);
+  for (let index = 0; index < items.length; index++) {
+    const canvas = await renderLabelCanvas(items[index], preset);
+    const data = settings.protocol === 'tspl' ? buildTspl(canvas, preset) : buildEscPos(canvas);
+    try { await send(characteristic, data); }
+    catch {
+      // Máy in tự ngắt kết nối khi ngủ: nối lại một lần rồi gửi lại tem này.
+      cachedCharacteristic = null;
+      characteristic = await connect(false);
+      await send(characteristic, data);
+    }
+    options.onProgress?.(index + 1, items.length);
+    await sleep(300);
+  }
+  return items.length;
+};
+
+/** Gộp các tem thành ảnh PNG (mỗi tem một ảnh) để chia sẻ sang app máy in hoặc lưu. */
+export const labelFiles = async (items: LabelItem[], settings: PrinterSettings) => {
+  const preset = presetOf(settings);
+  const files: File[] = [];
+  for (const item of items) {
+    const canvas = await renderLabelCanvas(item, preset);
+    // Phóng 2 lần để app máy in co lại vẫn nét.
+    const big = document.createElement('canvas');
+    big.width = canvas.width * 2; big.height = canvas.height * 2;
+    const ctx = big.getContext('2d')!;
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(canvas, 0, 0, big.width, big.height);
+    const blob = await new Promise<Blob>((resolve, reject) => big.toBlob(value => value ? resolve(value) : reject(new Error('Không xuất được ảnh tem.')), 'image/png'));
+    files.push(new File([blob], 'Tem-' + item.qrCode + '.png', { type: 'image/png' }));
+  }
+  return files;
+};
+
+/**
+ * Mở bảng Chia sẻ của điện thoại với ảnh tem (iPhone: chọn app máy in PUTY hoặc
+ * "Lưu hình ảnh"). Nếu không chia sẻ được thì tải ảnh về máy.
+ */
+export const shareLabels = async (items: LabelItem[], settings: PrinterSettings) => {
+  const files = await labelFiles(items, settings);
+  const nav = navigator as any;
+  if (nav.canShare && nav.canShare({ files })) {
+    try {
+      await nav.share({ files, title: 'Tem QR Hạnh Phạm' });
+      return 'shared' as const;
+    } catch (error: any) {
+      if (error?.name === 'AbortError') return 'cancelled' as const;
+    }
+  }
+  for (const file of files) {
+    const url = URL.createObjectURL(file);
+    const link = document.createElement('a');
+    link.href = url; link.download = file.name;
+    document.body.appendChild(link); link.click(); link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+  }
+  return 'downloaded' as const;
+};
