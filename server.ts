@@ -10,7 +10,7 @@ import { dbService } from './server/db.ts';
 import { findPresetInShowDescription, calcShowPayout } from './src/utils/showPricing.ts';
 import { inventoryService } from './server/inventory.ts';
 import { createHmac, hkdfSync, randomBytes, timingSafeEqual } from 'node:crypto';
-import { uploadInventoryImage, uploadAttendancePhoto, getAttendancePhotoDataUrl, createGoogleDriveAuthorizationUrl, exchangeGoogleDriveCode } from './server/drive.ts';
+import { uploadInventoryImage, trashInventoryImage, uploadAttendancePhoto, getAttendancePhotoDataUrl, createGoogleDriveAuthorizationUrl, exchangeGoogleDriveCode } from './server/drive.ts';
 import { automationManager } from './server/automation.ts';
 import { startDailyDriveBackup } from './server/driveBackup.ts';
 import type { NhanVien, QuanLyModule, QuanLyRecord } from './src/types.ts';
@@ -912,6 +912,27 @@ app.post('/api/inventory/upload-image', authenticateToken, requireAdmin, async (
   }
 });
 
+// Move a product image that no product uses any more to the Drive trash.
+// Best effort: a Drive failure never blocks the inventory change itself.
+async function trashUnusedInventoryImage(imageUrl: string, exceptQrCode = '') {
+  const url = String(imageUrl || '').trim();
+  if (!url) return { trashed: false, reason: 'no-image' };
+  try {
+    if (await inventoryService.isImageReferenced(url, exceptQrCode)) return { trashed: false, reason: 'still-used' };
+    const result = await trashInventoryImage(url);
+    console.log('[INVENTORY] Drive image cleanup:', { url, ...result });
+    return result;
+  } catch (error: any) {
+    console.error('[INVENTORY] Drive image cleanup failed:', { url, error: error?.message || error });
+    return { trashed: false, reason: 'drive-error' };
+  }
+}
+
+app.post('/api/inventory/discard-image', authenticateToken, requireAdmin, async (req: AuthRequest, res: Response) => {
+  const result = await trashUnusedInventoryImage(String(req.body?.imageUrl || ''));
+  return res.json(result);
+});
+
 // Isolated bridal inventory API. Inventory records are stored in their own Firestore collections.
 app.get('/api/inventory/items', authenticateToken, requireAdmin, async (req: AuthRequest, res: Response) => {
   try {
@@ -964,7 +985,11 @@ app.post('/api/inventory/items', authenticateToken, requireAdmin, async (req: Au
 
 app.put('/api/inventory/items/:qrCode', authenticateToken, requireAdmin, async (req: AuthRequest, res: Response) => {
   try {
-    const item = await inventoryService.update(String(req.params.qrCode || '').toUpperCase(), req.body || {}, req.user!.HoTen);
+    const qrCode = String(req.params.qrCode || '').toUpperCase();
+    const previousImageUrl = String((await inventoryService.get(qrCode))?.imageUrl || '');
+    const item = await inventoryService.update(qrCode, req.body || {}, req.user!.HoTen);
+    // Replaced or removed image: trash the old Drive file in the background.
+    if (previousImageUrl && previousImageUrl !== item.imageUrl) void trashUnusedInventoryImage(previousImageUrl);
     return res.json(item);
   } catch (error: any) {
     console.error('[INVENTORY] Update failed:', error);
@@ -974,8 +999,10 @@ app.put('/api/inventory/items/:qrCode', authenticateToken, requireAdmin, async (
 
 app.delete('/api/inventory/items/:qrCode', authenticateToken, requireAdmin, async (req: AuthRequest, res: Response) => {
   try {
-    const result = await inventoryService.delete(String(req.params.qrCode || '').toUpperCase(), req.user!.HoTen);
-    return res.json(result);
+    const qrCode = String(req.params.qrCode || '').toUpperCase();
+    const result = await inventoryService.delete(qrCode, req.user!.HoTen);
+    const drive = await trashUnusedInventoryImage(result.imageUrl, qrCode);
+    return res.json({ success: true, driveImageTrashed: drive.trashed });
   } catch (error: any) {
     console.error('[INVENTORY] Delete failed:', error);
     return res.status(400).json({ error: error.message || 'Không thể xóa sản phẩm.' });

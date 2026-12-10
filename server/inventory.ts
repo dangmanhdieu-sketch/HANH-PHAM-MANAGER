@@ -83,6 +83,15 @@ class InventoryService {
     };
   }
 
+  /** True when another product (other than exceptQrCode) still uses this image URL. */
+  async isImageReferenced(imageUrl: string, exceptQrCode = '') {
+    const url = String(imageUrl || '').trim();
+    if (!url) return false;
+    if (!this.firestore) return [...this.localItems.values()].some(x => x.imageUrl === url && x.qrCode !== exceptQrCode);
+    const snapshot = await this.items().where('imageUrl', '==', url).limit(5).get();
+    return snapshot.docs.some(doc => doc.id !== exceptQrCode);
+  }
+
   async get(id: string) {
     if (!this.firestore) return this.localItems.get(id) || null;
     const snapshot = await this.items().doc(id).get();
@@ -179,6 +188,7 @@ class InventoryService {
   }
 
   async delete(qrCode: string, actor: string) {
+    let deletedImageUrl = '';
     if (this.firestore) {
       // Read the item inside the transaction (no separate pre-read) and fetch
       // the writer lease and item in parallel to save Firestore round trips.
@@ -187,6 +197,7 @@ class InventoryService {
         const [, snapshot] = await Promise.all([this.assertActiveWriter(transaction), transaction.get(itemRef)]);
         if (!snapshot.exists) throw new Error('Sản phẩm đã được xóa hoặc không còn tồn tại.');
         const current = snapshot.data() as InventoryItem;
+        deletedImageUrl = String(current.imageUrl || '');
         const events = await transaction.get(this.events().where('itemId', '==', current.id));
         transaction.delete(itemRef);
         events.docs.forEach(doc => transaction.delete(doc.ref));
@@ -194,11 +205,12 @@ class InventoryService {
     } else {
       const current = this.localItems.get(qrCode);
       if (!current) throw new Error('Không tìm thấy sản phẩm.');
+      deletedImageUrl = String(current.imageUrl || '');
       this.localItems.delete(qrCode);
       this.localEvents.delete(current.id);
     }
     console.log('[INVENTORY] Product deleted:', { qrCode, actor });
-    return { success: true };
+    return { success: true, imageUrl: deletedImageUrl };
   }
 
   async history(id: string) {

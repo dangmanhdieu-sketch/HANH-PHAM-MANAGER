@@ -166,3 +166,37 @@ export async function getAttendancePhotoDataUrl(photoRef: string): Promise<strin
   const bytes = Buffer.from(await response.arrayBuffer());
   return `data:${contentType};base64,${bytes.toString('base64')}`;
 }
+
+/** Extract the Drive file id from an inventory image URL (uc?id=, open?id=, thumbnail?id=, /file/d/<id>). */
+export function driveFileIdFromUrl(value: string): string | null {
+  const url = String(value || '').trim();
+  if (!url) return null;
+  try {
+    const parsed = new URL(url);
+    if (!/(^|\.)drive\.google\.com$|(^|\.)googleusercontent\.com$/.test(parsed.hostname)) return null;
+    const id = parsed.searchParams.get('id') || parsed.pathname.match(/\/file\/d\/([^/]+)/)?.[1] || '';
+    return /^[A-Za-z0-9_-]{10,}$/.test(id) ? id : null;
+  } catch { return null; }
+}
+
+/**
+ * Move a product image to the Drive trash (recoverable for 30 days).
+ * Only files that sit directly in one of the product folders (váy cưới, vest,
+ * áo dài, phụ kiện) are touched, so a crafted URL cannot trash other files.
+ */
+export async function trashInventoryImage(imageUrl: string): Promise<{ trashed: boolean; reason?: string }> {
+  const fileId = driveFileIdFromUrl(imageUrl);
+  if (!fileId) return { trashed: false, reason: 'not-a-drive-file' };
+  const token = await accessToken();
+  const file = await driveRequest('files/' + encodeURIComponent(fileId) + '?fields=id,parents,trashed', token);
+  if (file.trashed) return { trashed: true, reason: 'already-trashed' };
+  const productFolderIds = await Promise.all(
+    ['dresses', 'suits', 'aoDai', 'accessories'].map(key => ensureFolder(FOLDER_NAMES[key], ROOT_FOLDER_ID, token)),
+  );
+  const parents: string[] = Array.isArray(file.parents) ? file.parents.map(String) : [];
+  if (!parents.some(parent => productFolderIds.includes(parent))) return { trashed: false, reason: 'outside-product-folders' };
+  await driveRequest('files/' + encodeURIComponent(fileId) + '?fields=id,trashed', token, {
+    method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ trashed: true }),
+  });
+  return { trashed: true };
+}
