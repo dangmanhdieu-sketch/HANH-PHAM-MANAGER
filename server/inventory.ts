@@ -119,8 +119,7 @@ class InventoryService {
     if (this.firestore) {
       const counterRef = this.firestore.collection(ROOT_COLLECTION).doc(ROOT_DOCUMENT).collection('_counters').doc('inventory_' + prefix);
       await this.firestore.runTransaction(async transaction => {
-        await this.assertActiveWriter(transaction);
-        const counterSnapshot = await transaction.get(counterRef);
+        const [, counterSnapshot] = await Promise.all([this.assertActiveWriter(transaction), transaction.get(counterRef)]);
         const sequence = Number(counterSnapshot.data()?.value || 0) + 1;
         item.name = prefix + '-' + String(sequence).padStart(4, '0');
         item.qrCode = 'HP-' + item.name;
@@ -180,20 +179,21 @@ class InventoryService {
   }
 
   async delete(qrCode: string, actor: string) {
-    const current = await this.get(qrCode);
-    if (!current) throw new Error('Không tìm thấy sản phẩm.');
     if (this.firestore) {
+      // Read the item inside the transaction (no separate pre-read) and fetch
+      // the writer lease and item in parallel to save Firestore round trips.
       const itemRef = this.items().doc(qrCode);
-      const eventQuery = this.events().where('itemId', '==', current.id);
       await this.firestore.runTransaction(async transaction => {
-        await this.assertActiveWriter(transaction);
-        const snapshot = await transaction.get(itemRef);
+        const [, snapshot] = await Promise.all([this.assertActiveWriter(transaction), transaction.get(itemRef)]);
         if (!snapshot.exists) throw new Error('Sản phẩm đã được xóa hoặc không còn tồn tại.');
-        const events = await transaction.get(eventQuery);
+        const current = snapshot.data() as InventoryItem;
+        const events = await transaction.get(this.events().where('itemId', '==', current.id));
         transaction.delete(itemRef);
         events.docs.forEach(doc => transaction.delete(doc.ref));
       });
     } else {
+      const current = this.localItems.get(qrCode);
+      if (!current) throw new Error('Không tìm thấy sản phẩm.');
       this.localItems.delete(qrCode);
       this.localEvents.delete(current.id);
     }
