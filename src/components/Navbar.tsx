@@ -66,13 +66,13 @@ export const Navbar: React.FC<NavbarProps> = ({
   // ============================================================
   const adminTabs = [
     { id: 'dashboard', label: 'Tổng quan', shortLabel: 'Tổng quan', icon: BarChart3 },
-    { id: 'nhanvien', label: 'Nhân viên', shortLabel: 'Nhân viên', icon: Users },
     { id: 'chamcong', label: 'Chấm công', shortLabel: 'Chấm công', icon: Clock },
-    { id: 'luong', label: 'Lương & Thu nhập', shortLabel: 'Lương', icon: DollarSign },
+    { id: 'luong', label: 'Lương & Hoa hồng', shortLabel: 'Lương & HH', icon: DollarSign },
     { id: 'hopdong', label: 'Hợp đồng', shortLabel: 'Hợp đồng', icon: FileText },
     { id: 'congviec', label: 'Công việc', shortLabel: 'Công việc', icon: CheckSquare },
     { id: 'khovay', label: 'Kho váy & QR', shortLabel: 'Kho váy', icon: Shirt },
     { id: 'thuchi', label: 'Thu chi', shortLabel: 'Thu chi', icon: Wallet },
+    { id: 'nhanvien', label: 'Nhân viên', shortLabel: 'Nhân viên', icon: Users },
     { id: 'thietlap', label: 'Setting', shortLabel: 'Setting', icon: Settings },
   ];
 
@@ -369,7 +369,7 @@ export const Navbar: React.FC<NavbarProps> = ({
         <div className="hp-mobile-tabbar">
           <div className="hp-mobile-bottom-inner">
             {(isAdmin
-              ? ['dashboard','nhanvien','chamcong','thuchi']
+              ? ['dashboard','luong','chamcong','thuchi']
               : isFreelancer
                 ? ['luong_me','chamcong_me','danhba_me']
                 : ['home','chamcong_me','luong_me','thuchi_me']
