@@ -1016,23 +1016,6 @@ class DatabaseService {
         }
       });
     }
-    // Write oversized payload parts first, then publish each manifest only after all parts are committed.
-    for (const item of writes as any[]) {
-      const parts: string[] | undefined = item._parts;
-      if (!parts) continue;
-      const partsRef = rootRef.collection('hoaHongMutationChunks').doc(item.id).collection('parts');
-      for (let offset = 0; offset < parts.length; offset += 400) {
-        const batch = this.firestore.batch();
-        for (let index = offset; index < Math.min(offset + 400, parts.length); index++) {
-          batch.set(partsRef.doc(String(index)), { index, data: parts[index] });
-        }
-        await batch.commit();
-      }
-      await this.firestore.runTransaction(async (transaction) => {
-        await this.assertFirestoreWriterLease(transaction);
-        transaction.set(rootRef.collection('hoaHongMutations').doc(item.id), { deleted: false, chunked: true, chunkCount: parts.length, updatedAt: new Date().toISOString() }, { merge: false });
-      });
-    }
     for (const item of writes) {
       if (item.record) this.hoaHongPersistedSnapshots.set(item.id, JSON.stringify(item.record));
       else this.hoaHongPersistedSnapshots.delete(item.id);
@@ -1067,6 +1050,14 @@ class DatabaseService {
         continue;
       }
       let storedRecord = payload.record;
+      // A manifest left as chunkedPending means the oversized record's parts were
+      // never committed (older builds wrote the placeholder but skipped the parts).
+      // It carries no data, so keep the last verified record instead of refusing
+      // to start; the next save of this record rewrites it with its chunks.
+      if (payload.chunkedPending === true && payload.chunked !== true && storedRecord === undefined) {
+        console.error(`[Firebase] HOAHONG delta ${doc.id} is an incomplete chunked write with no data; keeping the previously stored record.`, { hasBaseRecord: byId.has(doc.id) });
+        continue;
+      }
       // Oversized commission mutation records are stored as a manifest plus chunk documents.
       if (payload.chunked === true && Number.isInteger(payload.chunkCount) && payload.chunkCount > 0) {
         const chunkSnapshot = await rootRef.collection('hoaHongMutationChunks').doc(doc.id).collection('parts').get();
@@ -1124,13 +1115,40 @@ class DatabaseService {
             if (Buffer.byteLength(serialized, 'utf8') <= CHUNK_SIZE) {
               transaction.set(ref, { deleted: false, record: serialized, updatedAt }, { merge: false });
             } else {
+              // Slice by characters but keep each part well under Firestore's 1 MiB
+              // document limit even for 3-byte Vietnamese UTF-8 characters, and never
+              // split a surrogate pair across parts.
+              const PART_CHARS = 250000;
               const parts: string[] = [];
-              for (let start = 0; start < serialized.length; start += CHUNK_SIZE) parts.push(serialized.slice(start, start + CHUNK_SIZE));
+              for (let start = 0; start < serialized.length;) {
+                let end = Math.min(start + PART_CHARS, serialized.length);
+                const last = serialized.charCodeAt(end - 1);
+                if (end < serialized.length && last >= 0xd800 && last <= 0xdbff) end -= 1;
+                parts.push(serialized.slice(start, end));
+                start = end;
+              }
               transaction.set(ref, { deleted: false, chunkedPending: true, updatedAt }, { merge: false });
               (item as any)._parts = parts;
             }
           }
         }
+      });
+    }
+    // Write oversized payload parts first, then publish each manifest only after all parts are committed.
+    for (const item of writes as any[]) {
+      const parts: string[] | undefined = item._parts;
+      if (!parts) continue;
+      const partsRef = rootRef.collection('hoaHongMutationChunks').doc(item.id).collection('parts');
+      for (let offset = 0; offset < parts.length; offset += 400) {
+        const batch = this.firestore.batch();
+        for (let index = offset; index < Math.min(offset + 400, parts.length); index++) {
+          batch.set(partsRef.doc(String(index)), { index, data: parts[index] });
+        }
+        await batch.commit();
+      }
+      await this.firestore.runTransaction(async (transaction) => {
+        await this.assertFirestoreWriterLease(transaction);
+        transaction.set(rootRef.collection('hoaHongMutations').doc(item.id), { deleted: false, chunked: true, chunkCount: parts.length, updatedAt: new Date().toISOString() }, { merge: false });
       });
     }
     for (const item of writes) {
