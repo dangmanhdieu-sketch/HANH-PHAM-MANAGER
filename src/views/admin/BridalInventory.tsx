@@ -45,6 +45,17 @@ export const BridalInventory: React.FC = () => {
   const [uploadingImage, setUploadingImage] = useState(false);
   const [imagePreview, setImagePreview] = useState('');
   const imageUploadRef = useRef<Promise<string> | null>(null);
+  // Every Drive image uploaded while one form is open. When the form is saved
+  // or cancelled, uploads that did not end up on the product go to Drive trash.
+  type FormImageSession = { uploads: Set<string>; finalized: boolean; keepUrl: string };
+  const newImageSession = (): FormImageSession => ({ uploads: new Set(), finalized: false, keepUrl: '' });
+  const imageSessionRef = useRef<FormImageSession>(newImageSession());
+  const discardImage = (url: string) => { if (url) void api.inventory.discardImage(url).catch(() => {}); };
+  const finalizeImageSession = (session: FormImageSession, keepUrl: string) => {
+    if (session.finalized) return;
+    session.finalized = true; session.keepUrl = keepUrl;
+    session.uploads.forEach(url => { if (url !== keepUrl) discardImage(url); });
+  };
   const [selected, setSelected] = useState<InventoryItem | null>(null);
   const [qrImage, setQrImage] = useState('');
   const [history, setHistory] = useState<InventoryEvent[]>([]);
@@ -222,6 +233,7 @@ img{width:50mm;height:50mm;display:block;margin:0 auto}
     if (!file) return;
     if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) { setError('Chỉ hỗ trợ ảnh JPG, PNG hoặc WebP.'); return; }
     setUploadingImage(true); setError('');
+    const session = imageSessionRef.current;
     let resolveUpload: (url: string) => void = () => {};
     let rejectUpload: (error: Error) => void = () => {};
     const uploadPromise = new Promise<string>((resolve, reject) => { resolveUpload = resolve; rejectUpload = reject; });
@@ -247,6 +259,9 @@ img{width:50mm;height:50mm;display:block;margin:0 auto}
       setImagePreview(compressed);
       const folderKey = form.category === 'Vest' ? 'suits' : form.category === 'Áo dài' ? 'aoDai' : form.category === 'Phụ kiện' ? 'accessories' : 'dresses';
       const result = await api.inventory.uploadImage(compressed, file.name.replace(/\.[^.]+$/, '') + '.jpg', folderKey);
+      session.uploads.add(result.imageUrl);
+      // Form already saved/cancelled with a different image: this upload is unused.
+      if (session.finalized && result.imageUrl !== session.keepUrl) discardImage(result.imageUrl);
       if (imageUploadRef.current === uploadPromise) setForm(prev => ({ ...prev, imageUrl: result.imageUrl }));
       resolveUpload(result.imageUrl);
     } catch (e: any) {
@@ -400,7 +415,18 @@ img{width:50mm;height:50mm;display:block;margin:0 auto}
     finally { setTryOnSaving(false); }
   };
 
-  const resetImageUpload = () => { imageUploadRef.current = null; setUploadingImage(false); setImagePreview(''); };
+  const resetImageUpload = () => { imageUploadRef.current = null; setUploadingImage(false); setImagePreview(''); imageSessionRef.current = newImageSession(); };
+  const cancelForm = () => {
+    finalizeImageSession(imageSessionRef.current, '');
+    imageUploadRef.current = null; setUploadingImage(false); setImagePreview('');
+    setFormOpen(false);
+  };
+  const removeFormImage = () => {
+    // Session uploads are trashed when the form closes; the product's saved
+    // image is trashed by the server once the update is saved.
+    imageUploadRef.current = null; setUploadingImage(false); setImagePreview('');
+    setForm(prev => ({ ...prev, imageUrl: '' }));
+  };
   const openCreate = () => { resetImageUpload(); setEditing(null); setForm({ ...EMPTY_FORM }); setFormOpen(true); };
   const openEdit = (item: InventoryItem) => {
     resetImageUpload();
@@ -420,6 +446,7 @@ img{width:50mm;height:50mm;display:block;margin:0 auto}
     const editingItem = editing;
     const pendingUpload = imageUploadRef.current;
     const preview = imagePreview;
+    const session = imageSessionRef.current;
     // Close the form right away; the server round trip happens in the background.
     setFormOpen(false);
     imageUploadRef.current = null; setUploadingImage(false); setImagePreview('');
@@ -434,7 +461,9 @@ img{width:50mm;height:50mm;display:block;margin:0 auto}
           const imageUrl = pendingUpload ? await pendingUpload : snapshot.imageUrl;
           const saved = await api.inventory.update(editingItem.qrCode, { ...snapshot, imageUrl });
           setItems(current => current.map(x => x.qrCode === editingItem.qrCode ? saved : x));
+          finalizeImageSession(session, saved.imageUrl);
         } catch (e: any) {
+          finalizeImageSession(session, '');
           setItems(current => current.map(x => x.qrCode === editingItem.qrCode ? previous : x));
           setError((e?.message || 'Không lưu được sản phẩm.') + ' Đã hoàn tác thay đổi của ' + editingItem.qrCode + '.');
         } finally {
@@ -457,11 +486,15 @@ img{width:50mm;height:50mm;display:block;margin:0 auto}
       try {
         const imageUrl = pendingUpload ? await pendingUpload : snapshot.imageUrl;
         const created = await api.inventory.create({ ...snapshot, imageUrl });
+        finalizeImageSession(session, created.imageUrl);
         if (showInList) setItems(current => current.map(x => x.id === tempId ? created : x));
         else setError('Đã tạo ' + created.qrCode + '. Sản phẩm không nằm trong bộ lọc hiện tại.');
       } catch (e: any) {
         setItems(current => current.filter(x => x.id !== tempId));
         setError((e?.message || 'Không tạo được sản phẩm.') + ' Vui lòng thử lại, thông tin vừa nhập đã được giữ lại.');
+        // Reopen with the same image session so a later cancel still cleans up.
+        imageUploadRef.current = null; setUploadingImage(false); setImagePreview('');
+        imageSessionRef.current = session;
         setEditing(null); setForm(snapshot); setFormOpen(true);
       } finally {
         setPendingIds(current => { const next = new Set(current); next.delete(tempId); return next; });
@@ -470,7 +503,7 @@ img{width:50mm;height:50mm;display:block;margin:0 auto}
   };
 
   const deleteItem = async (item: InventoryItem) => {
-    const confirmed = window.confirm(`Bạn có chắc muốn xóa sản phẩm "${item.name}" (${item.qrCode}) khỏi kho? Thao tác này không thể hoàn tác.`);
+    const confirmed = window.confirm(`Bạn có chắc muốn xóa sản phẩm "${item.name}" (${item.qrCode}) khỏi kho? Ảnh của sản phẩm trên Google Drive sẽ được chuyển vào thùng rác của Drive (khôi phục được trong 30 ngày).`);
     if (!confirmed) return;
     setError('');
     // Remove immediately; put it back in the same position if the server refuses.
@@ -621,7 +654,7 @@ img{width:50mm;height:50mm;display:block;margin:0 auto}
       </div></div>}
 
       {formOpen && <div className="fixed inset-0 z-[160] flex items-center justify-center bg-black/50 p-3"><form onSubmit={save} className="max-h-[92vh] w-full max-w-2xl space-y-4 overflow-y-auto rounded-2xl bg-white p-5 shadow-2xl">
-        <div className="flex items-center justify-between"><h2 className="text-lg font-bold">{editing ? 'Cập nhật sản phẩm' : 'Thêm sản phẩm vào kho'}</h2><button type="button" onClick={()=>setFormOpen(false)}><X/></button></div>
+        <div className="flex items-center justify-between"><h2 className="text-lg font-bold">{editing ? 'Cập nhật sản phẩm' : 'Thêm sản phẩm vào kho'}</h2><button type="button" onClick={cancelForm}><X/></button></div>
         <div className="grid gap-3 sm:grid-cols-2">
           <label className="text-xs font-semibold text-stone-600">Danh mục<select value={form.category} onChange={e=>setForm({...form,category:e.target.value as InventoryCategory})} className="mt-1 w-full rounded-lg border p-3 text-sm">{CATEGORIES.map(x=><option key={x}>{x}</option>)}</select></label>
           <label className="text-xs font-semibold text-stone-600 sm:col-span-2">Tên / định danh sản phẩm<input readOnly value={form.name || (form.category==='Váy cưới'?'VAY-xxxx':form.category==='Vest'?'VEST-xxxx':form.category==='Áo dài'?'AODAI-xxxx':'PK-xxxx')} className="mt-1 w-full rounded-lg border bg-stone-50 p-3 text-sm font-semibold"/></label>
@@ -630,6 +663,7 @@ img{width:50mm;height:50mm;display:block;margin:0 auto}
             <input type="file" accept="image/jpeg,image/png,image/webp" onChange={e=>void uploadImage(e.target.files?.[0])} className="mt-1 w-full rounded-lg border p-3 text-sm"/>
             <span className="mt-1 block text-[11px] font-normal text-stone-400">Ảnh tự nén còn tối đa 1600px, lưu trong Drive chung. Tối đa 8 MB sau nén.</span>
             {(imagePreview || form.imageUrl) && <img src={imagePreview || getDisplayImageUrl(form.imageUrl)} alt="Ảnh xem trước" className="mt-2 h-36 rounded-xl object-contain bg-stone-50"/>}
+            {(imagePreview || form.imageUrl) && <button type="button" onClick={removeFormImage} className="mt-2 inline-flex items-center gap-1 rounded-lg border border-rose-200 px-3 py-1.5 text-xs font-semibold text-rose-700 hover:bg-rose-50"><Trash2 size={14}/> Xoá ảnh</button>}
             {uploadingImage && <span className="mt-1 block text-[11px] font-normal text-[#9A7138]">Đang tải ảnh lên Drive ở chế độ nền — có thể bấm Lưu ngay, không cần chờ.</span>}
           </label>
           <label className="text-xs font-semibold text-stone-600">Vị trí hiện tại<input value={form.location || 'Kho chính'} onChange={e=>setForm({...form,location:e.target.value})} placeholder="Ví dụ: Kho A - Kệ 2" className="mt-1 w-full rounded-lg border p-3 text-sm"/></label>
@@ -637,7 +671,7 @@ img{width:50mm;height:50mm;display:block;margin:0 auto}
           <label className="text-xs font-semibold text-stone-600 sm:col-span-2">Mô tả sản phẩm<textarea value={form.description || ''} onChange={e=>setForm({...form,description:e.target.value})} placeholder="Mô tả kiểu dáng, chất liệu, chi tiết thiết kế..." className="mt-1 w-full rounded-lg border p-3 text-sm"/></label>
         </div>
         {editing && <label className="block text-xs font-semibold text-stone-600">Tình trạng<select value={form.status} onChange={e=>setForm({...form,status:e.target.value as InventoryStatus})} className="mt-1 w-full rounded-lg border p-3 text-sm">{STATUSES.map(x=><option key={x}>{x}</option>)}</select></label>}
-        <div className="flex justify-end gap-2"><button type="button" onClick={()=>setFormOpen(false)} className="rounded-lg border px-4 py-2 text-sm">Hủy</button><button disabled={saving} className="rounded-lg bg-stone-900 px-5 py-2 text-sm font-bold text-white disabled:opacity-50">{saving?'Đang lưu...':'Lưu sản phẩm'}</button></div>
+        <div className="flex justify-end gap-2"><button type="button" onClick={cancelForm} className="rounded-lg border px-4 py-2 text-sm">Hủy</button><button disabled={saving} className="rounded-lg bg-stone-900 px-5 py-2 text-sm font-bold text-white disabled:opacity-50">{saving?'Đang lưu...':'Lưu sản phẩm'}</button></div>
       </form></div>}
 
       {selected && <div className="fixed inset-0 z-[160] flex items-center justify-center bg-black/50 p-3" onClick={()=>setSelected(null)}><div onClick={e=>e.stopPropagation()} className="max-h-[92vh] w-full max-w-3xl overflow-y-auto rounded-2xl bg-white p-5 shadow-2xl">

@@ -638,6 +638,9 @@ export const api = {
     async uploadImage(dataUrl: string, fileName: string, folderKey = 'dresses'): Promise<{ fileId: string; imageUrl: string; webViewLink: string; folderName: string }> {
       return request('/api/inventory/upload-image', { method: 'POST', body: JSON.stringify({ dataUrl, fileName, folderKey }) });
     },
+    async discardImage(imageUrl: string): Promise<{ trashed: boolean; reason?: string }> {
+      return request('/api/inventory/discard-image', { method: 'POST', body: JSON.stringify({ imageUrl }) });
+    },
 
     async list(params?: { limit?: number; cursor?: string; category?: string; status?: string; q?: string }): Promise<{ items: InventoryItem[]; nextCursor: string | null }> {
       const query = new URLSearchParams();
@@ -660,7 +663,7 @@ export const api = {
     async history(qrCode: string): Promise<InventoryEvent[]> {
       return request(`/api/inventory/items/${encodeURIComponent(qrCode)}/history`);
     },
-    async delete(qrCode: string): Promise<{ success: boolean }> {
+    async delete(qrCode: string): Promise<{ success: boolean; driveImageTrashed?: boolean }> {
       return request(`/api/inventory/items/${encodeURIComponent(qrCode)}`, { method: 'DELETE' });
     },
   },
