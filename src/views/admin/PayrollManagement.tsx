@@ -498,6 +498,7 @@ export const PayrollManagement: React.FC<PayrollManagementProps> = ({
           ['Phu cap', '+' + l.PhuCap.toLocaleString('vi-VN') + ' d'],
           ['Thuong', '+' + l.Thuong.toLocaleString('vi-VN') + ' d'],
           ['Hoa hong', '+' + l.HoaHong.toLocaleString('vi-VN') + ' d'],
+          ['Khau tru cham cong' + (l.NgayCongChuan ? ` (${l.SoNgayCong}/${l.NgayCongChuan} cong)` : ''), '-' + Number(l.KhauTruChamCong || 0).toLocaleString('vi-VN') + ' d'],
           ['Phat', '-' + l.Phat.toLocaleString('vi-VN') + ' d'],
           ['Tam ung', '-' + l.TamUng.toLocaleString('vi-VN') + ' d'],
         ],
@@ -530,6 +531,7 @@ export const PayrollManagement: React.FC<PayrollManagementProps> = ({
     Number(editForm.Thuong) +
     Number(editForm.HoaHong) -
     Number(editForm.Phat) -
+    Number(editingLuong?.KhauTruChamCong || 0) -
     Number(editForm.TamUng);
 
   return (
@@ -669,7 +671,7 @@ export const PayrollManagement: React.FC<PayrollManagementProps> = ({
                     <td className="px-5 py-4 font-semibold text-stone-700">{l.Thang}</td>
                     <td className="px-5 py-4 font-mono">{l.LuongCoBan.toLocaleString('vi-VN')} đ</td>
                     <td className="px-5 py-4 font-mono text-stone-600">
-                      {l.SoNgayCong} công ({l.SoGioLam}h)
+                      {l.SoNgayCong}{l.NgayCongChuan ? `/${l.NgayCongChuan}` : ''} công ({l.SoGioLam}h)
                     </td>
                     <td className="px-5 py-4 font-mono text-emerald-600">
                       +{l.PhuCap.toLocaleString('vi-VN')} đ
@@ -680,8 +682,11 @@ export const PayrollManagement: React.FC<PayrollManagementProps> = ({
                     <td className="px-5 py-4 font-mono font-bold text-[#a97d3e]">
                       +{l.HoaHong.toLocaleString('vi-VN')} đ
                     </td>
-                    <td className="px-5 py-4 font-mono text-rose-600">
-                      -{l.Phat.toLocaleString('vi-VN')} đ
+                    <td className="px-5 py-4 font-mono text-rose-600" title={l.DienGiaiChamCong || ''}>
+                      -{(l.Phat + Number(l.KhauTruChamCong || 0)).toLocaleString('vi-VN')} đ
+                      {Number(l.KhauTruChamCong || 0) > 0 && (
+                        <p className="text-[10px] text-rose-400">Chấm công: -{Number(l.KhauTruChamCong).toLocaleString('vi-VN')} đ</p>
+                      )}
                     </td>
                     <td className="px-5 py-4 font-mono font-bold text-orange-600">
                       -{l.TamUng.toLocaleString('vi-VN')} đ
@@ -799,8 +804,8 @@ export const PayrollManagement: React.FC<PayrollManagementProps> = ({
       </div>
       <div className="divide-y divide-stone-100 md:hidden">
         {filteredList.length === 0 ? <div className="p-6 text-center text-sm text-stone-400">Không tìm thấy bảng lương nào trong kỳ này.</div> : filteredList.map((l) => <article key={l.LuongID} className="space-y-3 p-4">
-          <div className="flex items-start justify-between gap-3"><div><p className="font-bold text-stone-900">{l.HoTen}</p><p className="mt-0.5 text-[11px] text-stone-500">{l.NhanVienID} · {l.Thang} · {l.SoNgayCong} công</p></div><span className={"shrink-0 rounded-full px-2.5 py-1 text-[10px] font-bold " + (l.TrangThai === "Chờ duyệt" ? "bg-amber-50 text-amber-700" : l.TrangThai === "Đã duyệt" ? "bg-blue-50 text-blue-700" : "bg-emerald-50 text-emerald-700")}>{l.TrangThai}</span></div>
-          <div className="grid grid-cols-2 gap-x-4 gap-y-2 rounded-xl bg-stone-50 p-3 text-xs"><div><span className="text-stone-500">Lương cơ bản</span><p className="mt-0.5 font-semibold">{formatMoney(l.LuongCoBan)}</p></div><div><span className="text-stone-500">Hoa hồng</span><p className="mt-0.5 font-semibold text-[#a97d3e]">{formatMoney(l.HoaHong)}</p></div><div><span className="text-stone-500">Phụ cấp + thưởng</span><p className="mt-0.5 font-semibold text-emerald-700">{formatMoney(l.PhuCap + l.Thuong)}</p></div><div><span className="text-stone-500">Phạt + tạm ứng</span><p className="mt-0.5 font-semibold text-rose-600">{formatMoney(l.Phat + l.TamUng)}</p></div></div>
+          <div className="flex items-start justify-between gap-3"><div><p className="font-bold text-stone-900">{l.HoTen}</p><p className="mt-0.5 text-[11px] text-stone-500">{l.NhanVienID} · {l.Thang} · {l.SoNgayCong}{l.NgayCongChuan ? `/${l.NgayCongChuan}` : ''} công</p></div><span className={"shrink-0 rounded-full px-2.5 py-1 text-[10px] font-bold " + (l.TrangThai === "Chờ duyệt" ? "bg-amber-50 text-amber-700" : l.TrangThai === "Đã duyệt" ? "bg-blue-50 text-blue-700" : "bg-emerald-50 text-emerald-700")}>{l.TrangThai}</span></div>
+          <div className="grid grid-cols-2 gap-x-4 gap-y-2 rounded-xl bg-stone-50 p-3 text-xs"><div><span className="text-stone-500">Lương cơ bản</span><p className="mt-0.5 font-semibold">{formatMoney(l.LuongCoBan)}</p></div><div><span className="text-stone-500">Hoa hồng</span><p className="mt-0.5 font-semibold text-[#a97d3e]">{formatMoney(l.HoaHong)}</p></div><div><span className="text-stone-500">Phụ cấp + thưởng</span><p className="mt-0.5 font-semibold text-emerald-700">{formatMoney(l.PhuCap + l.Thuong)}</p></div><div><span className="text-stone-500">Phạt + tạm ứng</span><p className="mt-0.5 font-semibold text-rose-600">{formatMoney(l.Phat + Number(l.KhauTruChamCong || 0) + l.TamUng)}</p></div></div>
           <div className="flex items-center justify-between gap-2"><div><p className="text-[10px] font-semibold uppercase text-stone-500">Thực lãnh</p><p className="text-lg font-bold text-stone-900">{formatMoney(l.ThucLanh)}</p></div><div className="flex flex-wrap justify-end gap-1.5"><button type="button" onClick={() => setPreviewPayslip(l)} className="rounded-lg border border-stone-200 p-2 text-stone-600" title="Xem phiếu lương"><FileText className="h-4 w-4"/></button><button type="button" onClick={() => void downloadPayslipDirect(l)} className="rounded-lg border border-amber-200 p-2 text-[#a97d3e]" title="Tải PDF phiếu lương"><Download className="h-4 w-4"/></button>{l.TrangThai === "Chờ duyệt" && <><button type="button" onClick={() => openEditModal(l)} className="rounded-lg border border-stone-200 p-2 text-stone-600" title="Chỉnh sửa"><Edit2 className="h-4 w-4"/></button><button type="button" onClick={() => setApprovingLuong(l)} className="rounded-lg bg-stone-900 px-3 py-2 text-xs font-bold text-white">Duyệt</button></>}{l.TrangThai === "Đã duyệt" && <button type="button" onClick={() => setPayingLuong(l)} className="rounded-lg bg-emerald-600 px-3 py-2 text-xs font-bold text-white">Đã thanh toán</button>}{l.TrangThai !== "Đã thanh toán" && l.TrangThai !== "Chờ duyệt" && <button type="button" onClick={() => openEditModal(l)} className="rounded-lg border border-stone-200 p-2 text-stone-600"><Edit2 className="h-4 w-4"/></button>}<button type="button" onClick={() => void handleDeleteLuong(l)} disabled={l.TrangThai !== "Chờ duyệt"} className="rounded-lg border border-rose-100 p-2 text-rose-600 disabled:opacity-30" title="Xóa phiếu"><Trash2 className="h-4 w-4"/></button></div></div>
         </article>)}
           </div>
@@ -873,7 +878,8 @@ export const PayrollManagement: React.FC<PayrollManagementProps> = ({
                 </div>
 
                 <div>
-                  <label className="block font-semibold text-stone-700 mb-1">Phạt (Đi trễ, vi phạm)</label>
+                  <label className="block font-semibold text-stone-700 mb-1">Phạt vi phạm khác (ngoài chấm công)</label>
+                  <p className="mb-1 text-[10px] text-stone-400">Khấu trừ chấm công: -{Number(editingLuong.KhauTruChamCong || 0).toLocaleString('vi-VN')} đ, tự tính từ dữ liệu chấm công.</p>
                   <input
                     type="number"
                     value={editForm.Phat}
@@ -1099,7 +1105,7 @@ export const PayrollManagement: React.FC<PayrollManagementProps> = ({
                 <div>
                   <span className="text-stone-400">Số ngày công thực tế:</span>
                   <p className="font-semibold text-stone-800 mt-0.5">
-                    {previewPayslip.SoNgayCong} ngày ({previewPayslip.SoGioLam} giờ)
+                    {previewPayslip.SoNgayCong}{previewPayslip.NgayCongChuan ? ` / ${previewPayslip.NgayCongChuan}` : ''} ngày ({previewPayslip.SoGioLam} giờ)
                   </p>
                 </div>
                 <div>
@@ -1138,13 +1144,24 @@ export const PayrollManagement: React.FC<PayrollManagementProps> = ({
                     </td>
                   </tr>
                   <tr className="py-2">
-                    <td className="py-2 text-stone-600">5. Khấu trừ đi trễ / vi phạm nội quy</td>
+                    <td className="py-2 text-stone-600">
+                      5. Khấu trừ theo chấm công
+                      {previewPayslip.DienGiaiChamCong && (
+                        <p className="mt-0.5 text-[10px] leading-snug text-stone-400">{previewPayslip.DienGiaiChamCong}</p>
+                      )}
+                    </td>
+                    <td className="py-2 text-right font-mono text-rose-600 align-top">
+                      -{Number(previewPayslip.KhauTruChamCong || 0).toLocaleString('vi-VN')} đ
+                    </td>
+                  </tr>
+                  <tr className="py-2">
+                    <td className="py-2 text-stone-600">6. Phạt vi phạm nội quy khác</td>
                     <td className="py-2 text-right font-mono text-rose-600">
                       -{previewPayslip.Phat.toLocaleString('vi-VN')} đ
                     </td>
                   </tr>
                   <tr className="py-2">
-                    <td className="py-2 text-stone-600">6. Tạm ứng lương trong tháng</td>
+                    <td className="py-2 text-stone-600">7. Tạm ứng lương trong tháng</td>
                     <td className="py-2 text-right font-mono text-rose-600">
                       -{previewPayslip.TamUng.toLocaleString('vi-VN')} đ
                     </td>

@@ -440,8 +440,10 @@ export const api = {
       message: string;
       createdCount: number;
       skippedCount: number;
+      updatedCount: number;
       createdItems: string[];
       skippedItems: string[];
+      updatedItems: string[];
       thang: string;
     }> {
       return request(
@@ -470,6 +472,10 @@ export const api = {
           body: JSON.stringify(updates),
         }
       );
+    },
+
+    async refreshAttendance(id: string): Promise<{ message: string; luong: Luong }> {
+      return request('/api/luong/' + encodeURIComponent(id) + '/tinh-lai-cong', { method: 'POST' });
     },
 
     async syncCommissions(id: string): Promise<{ message: string; luong: Luong }> {

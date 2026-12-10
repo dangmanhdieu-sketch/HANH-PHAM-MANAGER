@@ -1616,8 +1616,11 @@ app.post('/api/luong/tao-thang', authenticateToken, requireAdmin, (req: AuthRequ
     let targetMonth = thang;
 
     if (!targetMonth) {
-      const now = new Date();
-      targetMonth = `${String(now.getMonth() + 1).padStart(2, '0')}/${now.getFullYear()}`;
+      // Mặc định tạo lương cho tháng trước (giờ Việt Nam), tháng đã có đủ chấm công.
+      const vn = new Date(Date.now() + 7 * 60 * 60 * 1000);
+      const month = vn.getUTCMonth() + 1;
+      const year = vn.getUTCFullYear();
+      targetMonth = month === 1 ? `12/${year - 1}` : `${String(month - 1).padStart(2, '0')}/${year}`;
     }
 
     const result = dbService.taoBangLuongThang(targetMonth, {
@@ -1626,7 +1629,7 @@ app.post('/api/luong/tao-thang', authenticateToken, requireAdmin, (req: AuthRequ
     });
 
     return res.json({
-      message: `Đã tạo bảng lương cho ${result.createdCount} nhân viên. ${result.skippedCount > 0 ? `Đã bỏ qua ${result.skippedCount} nhân viên vì đã có bảng lương.` : ''}`,
+      message: `Đã tạo bảng lương cho ${result.createdCount} nhân viên.${result.updatedCount > 0 ? ` Đã đối chiếu lại chấm công cho ${result.updatedCount} phiếu đang chờ duyệt.` : ''}${result.skippedCount > 0 ? ` Bỏ qua ${result.skippedCount} phiếu đã duyệt/thanh toán.` : ''}`,
       ...result,
       thang: targetMonth,
     });
@@ -1658,6 +1661,19 @@ app.put('/api/luong/:id', authenticateToken, requireAdmin, (req: AuthRequest, re
     return res.json(updated);
   } catch (err: any) {
     return res.status(400).json({ error: err.message });
+  }
+});
+
+// Đối chiếu lại chấm công vào phiếu lương đang chờ duyệt
+app.post('/api/luong/:id/tinh-lai-cong', authenticateToken, requireAdmin, (req: AuthRequest, res: Response) => {
+  try {
+    const updated = dbService.refreshLuongAttendance(req.params.id, {
+      HoTen: req.user!.HoTen,
+      Email: req.user!.Email,
+    });
+    return res.json({ message: 'Đã đối chiếu lại chấm công vào bảng lương.', luong: updated });
+  } catch (err: any) {
+    return res.status(400).json({ error: err.message || 'Không thể đối chiếu chấm công.' });
   }
 });
 
