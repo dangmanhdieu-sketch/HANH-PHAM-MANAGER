@@ -17,6 +17,7 @@ import type { LoaiKhoanThuNhap, NhanVien } from '../types';
 import { readImageFileCompressed } from '../utils/image';
 import { SHOW_TASK_PRICES, SHOW_70_PERCENT_TASKS, getShowTaskPreset } from '../utils/showPricing';
 import { todayKey } from '../utils/month';
+import { MoneyInput } from './MoneyInput';
 
 interface DailyShowCommissionModalProps {
   isOpen: boolean;
@@ -322,18 +323,15 @@ export const DailyShowCommissionModal: React.FC<DailyShowCommissionModalProps> =
                 </span>
               </div>
 
-              <input
-                type="number"
-                min="0"
-                step="50000"
+              <MoneyInput
                 required
-                value={tienShow || ''}
+                value={tienShow}
                 readOnly={isPriceLocked}
                 aria-readonly={isPriceLocked}
-                placeholder={isPriceLocked ? 'Chọn công việc để tự điền giá' : 'Nhập số tiền cho công việc khác'}
-                onChange={(e) => {
+                placeholder={isPriceLocked ? 'Chọn công việc để tự điền giá' : 'VD: 1.500.000'}
+                onValueChange={(value) => {
                   if (isPriceLocked) return;
-                  setTienShow(e.target.value === '' ? 0 : Number(e.target.value));
+                  setTienShow(value);
                 }}
                 className={`w-full px-3 py-2.5 border border-stone-200 rounded-xl font-mono text-sm font-semibold text-stone-900 focus:ring-1 focus:ring-[#bf954f] ${isPriceLocked ? 'bg-stone-100 cursor-not-allowed' : 'bg-white'}`}
               />
@@ -352,13 +350,10 @@ export const DailyShowCommissionModal: React.FC<DailyShowCommissionModalProps> =
                   <label className="block text-stone-700 font-semibold mb-1">
                     Doanh thu hợp đồng (VNĐ) <span className="text-rose-500">*</span>
                   </label>
-                  <input
-                    type="number"
-                    min="0"
-                    step="500000"
+                  <MoneyInput
                     required
                     value={doanhThu}
-                    onChange={(e) => setDoanhThu(Number(e.target.value))}
+                    onValueChange={setDoanhThu}
                     className="w-full px-3 py-2 bg-white border border-stone-200 rounded-xl font-mono text-xs font-semibold focus:ring-1 focus:ring-[#bf954f]"
                   />
                 </div>

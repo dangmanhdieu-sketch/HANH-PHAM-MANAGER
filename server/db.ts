@@ -2859,7 +2859,7 @@ class DatabaseService {
     if (!hh) throw new Error('Không tìm thấy phiếu hoa hồng.');
     const staff = this.findNhanVienById(data.NhanVienID);
     if (!staff) throw new Error('Nhân viên không tồn tại.');
-    if (!data.Ngay || !/^\\d{4}-\\d{2}-\\d{2}$/.test(data.Ngay)) throw new Error('Ngày không hợp lệ.');
+    if (!data.Ngay || !/^\d{4}-\d{2}-\d{2}$/.test(data.Ngay)) throw new Error('Ngày không hợp lệ.');
     if (!data.NoiDung?.trim()) throw new Error('Vui lòng nhập nội dung.');
     const oldStaffId = hh.NhanVienID;
     const oldMonth = hh.Ngay.slice(0, 7);
