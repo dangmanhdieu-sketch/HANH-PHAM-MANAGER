@@ -21,6 +21,7 @@ import {
 } from 'lucide-react';
 import type { HoaHong, NhanVien, LoaiKhoanThuNhap, TrangThaiHoaHong } from '../../types';
 import { ConfirmationModal } from '../../components/ConfirmationModal';
+import { MoneyInput } from '../../components/MoneyInput';
 import { api } from '../../api';
 import { useOptimisticList } from '../../utils/optimistic';
 import { currentMonthKey, todayKey } from '../../utils/month';
@@ -680,11 +681,10 @@ export const CommissionManagement: React.FC<CommissionManagementProps> = ({
                 {formData.LoaiKhoan === 'Tiền Show' ? (
                   <div>
                     <label className="block font-semibold text-stone-700 mb-1">Số tiền show (VNĐ)</label>
-                    <input
-                      type="number"
-                      step="50000"
-                      value={formData.SoTienHoaHong}
-                      onChange={(e) => setFormData({ ...formData, SoTienHoaHong: Number(e.target.value) })}
+                    <MoneyInput
+                      value={Number(formData.SoTienHoaHong) || 0}
+                      onValueChange={(value) => setFormData((prev) => ({ ...prev, SoTienHoaHong: value }))}
+                      placeholder="VD: 1.500.000"
                       className="w-full px-3 py-2 border border-stone-200 rounded-lg focus:ring-1 focus:ring-[#bf954f] font-mono font-bold"
                     />
                   </div>
@@ -706,12 +706,10 @@ export const CommissionManagement: React.FC<CommissionManagementProps> = ({
                 {formData.LoaiKhoan === 'Hoa Hồng' && (
                   <div className="col-span-2">
                     <label className="block font-semibold text-stone-700 mb-1">Doanh Thu Hợp Đồng (VNĐ)</label>
-                    <input
-                      type="number"
-                      min="0"
-                      step="1000000"
-                      value={formData.DoanhThu}
-                      onChange={(e) => setFormData({ ...formData, DoanhThu: Number(e.target.value) })}
+                    <MoneyInput
+                      value={Number(formData.DoanhThu) || 0}
+                      onValueChange={(value) => setFormData((prev) => ({ ...prev, DoanhThu: value }))}
+                      placeholder="VD: 20.000.000"
                       className="w-full px-3 py-2 border border-stone-200 rounded-lg focus:ring-1 focus:ring-[#bf954f]"
                     />
                   </div>
