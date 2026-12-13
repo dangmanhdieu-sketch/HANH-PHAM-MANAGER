@@ -1859,11 +1859,11 @@ app.post('/api/hoahong', authenticateToken, (req: AuthRequest, res: Response) =>
       // giá: máy chủ luôn tính lại theo bảng giá, chỉ mục "Khác" giữ số tiền
       // nhân viên nhập.
       if (payload.LoaiKhoan === 'Tiền Show') {
-        const preset = findPresetInShowDescription(String(payload.NoiDung || ''));
+        const preset = findPresetInShowDescription(dbService.getShowPrices(), String(payload.NoiDung || ''));
         if (preset) {
           payload.DoanhThu = preset.fee;
           payload.TyLeHoaHong = 100;
-          payload.SoTienHoaHong = calcShowPayout(preset.label, preset.fee);
+          payload.SoTienHoaHong = calcShowPayout(preset);
         }
       }
     } else {
@@ -2020,6 +2020,23 @@ app.get('/api/config', authenticateToken, (_req: AuthRequest, res: Response) => 
 app.put('/api/config', authenticateToken, requireAdmin, (req: AuthRequest, res: Response) => {
   try {
     const updated = dbService.updateConfig(req.body, {
+      HoTen: req.user!.HoTen,
+      Email: req.user!.Email,
+    });
+    return res.json(updated);
+  } catch (err: any) {
+    return res.status(400).json({ error: err.message });
+  }
+});
+
+// Bảng giá tiền show: mọi tài khoản đọc được (form kê khai cần), chỉ Admin sửa.
+app.get('/api/show-prices', authenticateToken, (_req: AuthRequest, res: Response) => {
+  return res.json(dbService.getShowPrices());
+});
+
+app.put('/api/show-prices', authenticateToken, requireAdmin, (req: AuthRequest, res: Response) => {
+  try {
+    const updated = dbService.updateShowPrices(req.body?.prices, {
       HoTen: req.user!.HoTen,
       Email: req.user!.Email,
     });
