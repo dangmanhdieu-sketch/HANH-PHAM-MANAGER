@@ -23,6 +23,7 @@ import type {
   TrangThaiSanPhamKho,
 } from '../src/types.ts';
 import { computeAttendancePayroll, isPayrollMonthClosed, DEFAULT_ATTENDANCE_POLICY, type ApprovedLeave } from './payrollAttendance.ts';
+import { DEFAULT_SHOW_TASK_PRICES, normalizeShowTaskPrices, type ShowTaskPrice } from '../src/utils/showPricing.ts';
 
 export const DEFAULT_THEME: AppDesignTheme = {
   brandName: 'HẠNH PHẠM MANAGER',
@@ -3053,9 +3054,12 @@ class DatabaseService {
   }
 
   public updateConfig(newConfig: Partial<SystemConfig>, adminUser: { HoTen: string; Email: string }): SystemConfig {
+    // Bảng giá show chỉ được đổi qua updateShowPrices để form cấu hình chung
+    // (có thể đang giữ bản cũ) không ghi đè bảng giá vừa sửa.
+    const { BangGiaShow: _ignored, ...rest } = newConfig || {};
     this.db.SYSTEM_CONFIG = {
       ...this.db.SYSTEM_CONFIG,
-      ...newConfig,
+      ...rest,
     };
     this.save();
     this.logAudit(
@@ -3066,6 +3070,42 @@ class DatabaseService {
     );
     return this.db.SYSTEM_CONFIG;
   }
+  public getShowPrices(): ShowTaskPrice[] {
+    const saved = this.db.SYSTEM_CONFIG?.BangGiaShow;
+    if (Array.isArray(saved) && saved.length) {
+      try { return normalizeShowTaskPrices(saved); } catch { /* dữ liệu hỏng: dùng bảng mặc định */ }
+    }
+    return DEFAULT_SHOW_TASK_PRICES.map((item) => ({ ...item }));
+  }
+
+  // Chỉ đổi bảng giá dùng cho kê khai mới; các phiếu đã lưu giữ nguyên số tiền cũ.
+  public updateShowPrices(input: unknown, adminUser: { HoTen: string; Email: string }): ShowTaskPrice[] {
+    const prices = normalizeShowTaskPrices(input);
+    if (!prices.length) throw new Error('Bảng giá cần ít nhất một công việc.');
+    const before = this.getShowPrices();
+    this.db.SYSTEM_CONFIG = { ...this.db.SYSTEM_CONFIG, BangGiaShow: prices };
+    this.save();
+    const fmt = (n: number) => n.toLocaleString('vi-VN');
+    const changes: string[] = [];
+    for (const item of prices) {
+      const old = before.find((b) => b.label.toLowerCase() === item.label.toLowerCase());
+      if (!old) changes.push(`Thêm "${item.label}" ${fmt(item.fee)}đ`);
+      else if (old.fee !== item.fee || old.percent !== item.percent) {
+        changes.push(`"${item.label}" ${fmt(old.fee)}đ → ${fmt(item.fee)}đ${old.percent !== item.percent ? ` (${old.percent}% → ${item.percent}%)` : ''}`);
+      }
+    }
+    for (const old of before) {
+      if (!prices.some((p) => p.label.toLowerCase() === old.label.toLowerCase())) changes.push(`Xóa "${old.label}"`);
+    }
+    this.logAudit(
+      adminUser.HoTen,
+      adminUser.Email,
+      'Cập nhật bảng giá tiền show',
+      changes.length ? changes.join('; ') : 'Không thay đổi giá'
+    );
+    return prices;
+  }
+
   // Remove the known seeded demo employee and only records linked to that employee.
   // All unrelated user-entered data, Admin credentials, studio config and theme are preserved.
 

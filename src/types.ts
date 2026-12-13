@@ -209,6 +209,8 @@ export interface SystemConfig {
   TuDongTaoLuongGio: string; // "00:05"
   AutomationEnabled: boolean;
   LanChayCuoi?: string;
+  // Bảng giá tiền show do Admin chỉnh trong Setting. Chưa có thì dùng bảng mặc định.
+  BangGiaShow?: { label: string; fee: number; percent: number }[];
 }
 
 export interface AppDesignTheme {

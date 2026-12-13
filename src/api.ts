@@ -1,3 +1,4 @@
+import type { ShowTaskPrice } from './utils/showPricing';
 import type {
   NhanVien,
   ChamCong,
@@ -834,6 +835,17 @@ export const api = {
     // -------------------------------------------------------
     // CẬP NHẬT THÔNG TIN STUDIO
     // -------------------------------------------------------
+
+    async getShowPrices(): Promise<ShowTaskPrice[]> {
+      return request<ShowTaskPrice[]>('/api/show-prices');
+    },
+
+    async updateShowPrices(prices: ShowTaskPrice[]): Promise<ShowTaskPrice[]> {
+      return request<ShowTaskPrice[]>('/api/show-prices', {
+        method: 'PUT',
+        body: JSON.stringify({ prices }),
+      });
+    },
 
     async updateConfig(
       config: Partial<SystemConfig>
