@@ -219,9 +219,6 @@ export const LoginPage: React.FC<LoginPageProps> = ({
           ==================================================== */}
           <form
             onSubmit={handleSubmit}
-            method="post"
-            action="/api/auth/login"
-            autoComplete="on"
             className="space-y-5"
           >
 
@@ -258,19 +255,15 @@ export const LoginPage: React.FC<LoginPageProps> = ({
 
                 <input
                   id="login-username"
-                  name="username"
                   type="text"
                   autoComplete="username"
-                  autoCapitalize="none"
-                  autoCorrect="off"
-                  spellCheck={false}
                   value={username}
                   onChange={(e) => {
                     setUsername(e.target.value);
                     setError(null);
                   }}
                   placeholder="Nhập tên đăng nhập"
-                  readOnly={loading}
+                  disabled={loading}
                   className="
                     w-full
                     pl-10
@@ -329,7 +322,6 @@ export const LoginPage: React.FC<LoginPageProps> = ({
 
                 <input
                   id="login-password"
-                  name="password"
                   type={
                     showPassword
                       ? 'text'
@@ -342,7 +334,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({
                     setError(null);
                   }}
                   placeholder="Nhập mật khẩu"
-                  readOnly={loading}
+                  disabled={loading}
                   className="
                     w-full
                     pl-10

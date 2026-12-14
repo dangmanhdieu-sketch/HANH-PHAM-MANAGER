@@ -166,16 +166,10 @@ export const api = {
       return res;
     },
 
-    async getMe(): Promise<{ user: NhanVien; token?: string }> {
-      const res = await request<{ user: NhanVien; token?: string }>(
+    async getMe(): Promise<{ user: NhanVien }> {
+      return request<{ user: NhanVien }>(
         '/api/auth/me'
       );
-      // The server renews the session on every app open; keep the new token
-      // so the device stays signed in.
-      if (res?.token && res?.user) {
-        authStorage.setAuth(res.token, res.user);
-      }
-      return res;
     },
 
     async changePassword(

@@ -156,10 +156,6 @@ function AppContent() {
     if (storedUser && token) {
       setCurrentUser(storedUser);
       setCurrentTab(storedUser.Quyen === 'Admin' ? 'dashboard' : storedUser.Quyen === 'Freelancer' ? 'luong_me' : 'home');
-      // Renew the saved session in the background so the user stays signed
-      // in. A network error keeps the current session; only a real 401
-      // (handled in api.ts) signs the user out.
-      api.auth.getMe().catch((error) => console.warn('Không gia hạn được phiên đăng nhập:', error?.message || error));
     }
     setInitializing(false);
   }, []);
