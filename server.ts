@@ -228,7 +228,11 @@ app.use('/api', (req: Request, res: Response, next: NextFunction) => {
 // otherwise it is derived (HKDF) from the Firebase service-account private key,
 // which is already a server-only secret on Render. Changing either key logs
 // everyone out, which is the intended way to revoke all sessions.
-const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+// Sessions last 30 days and are renewed each time the app is opened
+// (GET /api/auth/me returns a fresh token), so a device that is used at
+// least once a month stays signed in. Logging out or a wrong password still
+// clears the session on that device.
+const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 let sessionSigningKey: Buffer | null = null;
 function getSessionSigningKey(): Buffer {
   if (sessionSigningKey) return sessionSigningKey;
@@ -461,7 +465,9 @@ app.post('/api/auth/login', (req: Request, res: Response) => {
 
 app.get('/api/auth/me', authenticateToken, (req: AuthRequest, res: Response) => {
   const { MatKhau: _, ...userSafe } = req.user!;
-  res.json({ user: userSafe });
+  // Sliding session: hand back a renewed token so regular users are not asked
+  // to type their password again every week.
+  res.json({ user: userSafe, token: createToken(req.user!) });
 });
 
 app.post('/api/auth/change-password', authenticateToken, (req: AuthRequest, res: Response) => {
