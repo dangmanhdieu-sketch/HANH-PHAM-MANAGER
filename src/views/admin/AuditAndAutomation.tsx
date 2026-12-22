@@ -21,6 +21,7 @@ import {
 } from 'lucide-react';
 import type { AuditLog, SystemConfig } from '../../types';
 import { api } from '../../api';
+import { ShowPriceSettings } from '../../components/ShowPriceSettings';
 
 interface AuditAndAutomationProps {
   onRefreshAll: () => void;
@@ -240,6 +241,9 @@ export const AuditAndAutomation: React.FC<AuditAndAutomationProps> = ({ onRefres
         <button type="button" onClick={handleDownloadBackup} className="text-left bg-white border border-[#E7DFD5] rounded-xl p-4 hover:border-[#c5a059]"><Download className="w-5 h-5 text-[#bf954f]"/><p className="font-bold text-sm mt-2">Sao chép dữ liệu</p><p className="text-xs text-stone-500 mt-1">Tải bản sao lưu dữ liệu để lưu trữ an toàn.</p></button>
         <button type="button" onClick={()=>document.getElementById('backup-restore-section')?.scrollIntoView({behavior:'smooth',block:'start'})} className="text-left bg-white border border-[#E7DFD5] rounded-xl p-4 hover:border-[#c5a059]"><Database className="w-5 h-5 text-[#bf954f]"/><p className="font-bold text-sm mt-2">Khôi phục dữ liệu</p><p className="text-xs text-stone-500 mt-1">Khôi phục dữ liệu từ tệp sao lưu an toàn.</p></button>
       </section>
+
+      {/* BẢNG GIÁ TIỀN SHOW */}
+      <ShowPriceSettings />
 
       {/* BRAND & APP APPEARANCE SETTINGS */}
       <section className="bg-white rounded-2xl border border-[#E7DFD5] shadow-sm p-6 space-y-5" style={{ background: "#fffefa", color: "#302419", borderColor: "#e8dac5" }}>

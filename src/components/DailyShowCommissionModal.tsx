@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   Award,
@@ -15,7 +15,8 @@ import {
 } from 'lucide-react';
 import type { LoaiKhoanThuNhap, NhanVien } from '../types';
 import { readImageFileCompressed } from '../utils/image';
-import { SHOW_TASK_PRICES, SHOW_70_PERCENT_TASKS, getShowTaskPreset } from '../utils/showPricing';
+import { getShowTaskPreset } from '../utils/showPricing';
+import { useShowPrices } from '../utils/useShowPrices';
 import { todayKey } from '../utils/month';
 import { MoneyInput } from './MoneyInput';
 
@@ -68,10 +69,17 @@ export const DailyShowCommissionModal: React.FC<DailyShowCommissionModalProps> =
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
 
-  if (!isOpen) return null;
+  // Bảng giá công việc show do Admin chỉnh trong Setting, dùng chung với máy chủ
+  const { prices: quickShowTypes } = useShowPrices(isOpen);
 
-  // Bảng giá công việc show thống nhất với màn hình Admin và máy chủ
-  const quickShowTypes = SHOW_TASK_PRICES;
+  // Nếu bảng giá vừa tải xong (hoặc Admin vừa đổi giá) thì cập nhật lại giá đang khóa.
+  useEffect(() => {
+    if (loaiKhoan !== 'Tiền Show' || showTaskCustom) return;
+    const preset = getShowTaskPreset(quickShowTypes, tenDichVu);
+    if (preset && preset.fee !== tienShow) setTienShow(preset.fee);
+  }, [quickShowTypes, loaiKhoan, showTaskCustom, tenDichVu, tienShow]);
+
+  if (!isOpen) return null;
 
   // Preset quick selections for commission contracts
   const quickCommissionTypes = [
@@ -84,14 +92,15 @@ export const DailyShowCommissionModal: React.FC<DailyShowCommissionModalProps> =
   // Calculated commission
   const calculatedCommission = Math.round((doanhThu * tyLe) / 100);
 
-  // Ba hạng mục này chỉ nhận 70% mức tiền show khai báo
-  const isShow70Percent = loaiKhoan === 'Tiền Show' && !showTaskCustom && SHOW_70_PERCENT_TASKS.includes(tenDichVu);
+  // Một số hạng mục chỉ nhận một phần mức tiền show (VD 70%), theo bảng giá
+  const selectedPreset = loaiKhoan === 'Tiền Show' && !showTaskCustom ? getShowTaskPreset(quickShowTypes, tenDichVu) : undefined;
+  const payoutPercent = selectedPreset?.percent ?? 100;
   // Giá được khóa khi chọn hạng mục có sẵn; chỉ mục "Khác" được tự nhập số tiền.
   const isPriceLocked = loaiKhoan === 'Tiền Show' && !showTaskCustom;
 
   // Số tiền đề nghị duyệt thực tế; các hạng mục còn lại nhận 100%
   const finalAmount = loaiKhoan === 'Tiền Show'
-    ? Math.round(tienShow * (isShow70Percent ? 0.7 : 1))
+    ? Math.round((tienShow * payoutPercent) / 100)
     : calculatedCommission;
 
   const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -115,7 +124,7 @@ export const DailyShowCommissionModal: React.FC<DailyShowCommissionModalProps> =
       return;
     }
 
-    if (showTaskCustom && getShowTaskPreset(tenDichVu)) {
+    if (showTaskCustom && getShowTaskPreset(quickShowTypes, tenDichVu)) {
       setFormError('Công việc này đã có giá cố định. Vui lòng chọn trong danh sách chi tiết công việc.');
       return;
     }
@@ -308,9 +317,9 @@ export const DailyShowCommissionModal: React.FC<DailyShowCommissionModalProps> =
           {loaiKhoan === 'Tiền Show' ? (
             /* TIỀN SHOW INPUT */
             <div className="p-4 bg-[#FAF8F5] rounded-2xl border border-[#E7DFD5] space-y-3">
-              {isShow70Percent && (
+              {payoutPercent < 100 && (
                 <div className="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
-                  Hạng mục này áp dụng mức nhận 70% số tiền show khai báo.
+                  Hạng mục này áp dụng mức nhận {payoutPercent}% số tiền show khai báo.
                 </div>
               )}
               <div className="flex items-center justify-between">

@@ -25,6 +25,8 @@ import { MoneyInput } from '../../components/MoneyInput';
 import { api } from '../../api';
 import { useOptimisticList } from '../../utils/optimistic';
 import { currentMonthKey, todayKey } from '../../utils/month';
+import { getShowTaskPreset } from '../../utils/showPricing';
+import { useShowPrices } from '../../utils/useShowPrices';
 
 interface CommissionManagementProps {
   commissionList: HoaHong[];
@@ -50,6 +52,8 @@ export const CommissionManagement: React.FC<CommissionManagementProps> = ({
   const [selectedType, setSelectedType] = useState<string>('ALL');
   const [modalOpen, setModalOpen] = useState(false);
   const [customShowTask, setCustomShowTask] = useState(false);
+  // Bảng giá tiền show do Admin chỉnh trong Setting.
+  const { prices: showPrices } = useShowPrices(modalOpen);
   const [deleteConfirmHH, setDeleteConfirmHH] = useState<HoaHong | null>(null);
   const [approveConfirmHH, setApproveConfirmHH] = useState<{ hh: HoaHong; dongY: boolean } | null>(null);
   const [approveError, setApproveError] = useState<string | null>(null);
@@ -228,7 +232,7 @@ export const CommissionManagement: React.FC<CommissionManagementProps> = ({
 
   const openEditCommission = (hh: HoaHong) => {
     setEditingCommission(hh);
-    setCustomShowTask(hh.LoaiKhoan === 'Tiền Show' && !['MK đám hỏi, rước dâu, nhà thờ','MK cô dâu Đám cưới','MK chụp cổng 1c','MK chụp cổng 2c','MK tiệc tại tiệm','MK tiệc tại nhà khách','MK bà sui','Chụp TT Máy lẻ','Chụp TT máy Tặng','Chụp PS máy Lẻ','Chụp PS Kèm Máy TT','Quay PS','Quay TT'].includes(hh.NoiDung));
+    setCustomShowTask(hh.LoaiKhoan === 'Tiền Show' && !getShowTaskPreset(showPrices, hh.NoiDung));
     setFormData({ NhanVienID: hh.NhanVienID, ChiNhanh: hh.ChiNhanh || 'HP_DONG_XOAI', Ngay: hh.Ngay, NoiDung: hh.NoiDung, LoaiKhoan: hh.LoaiKhoan || 'Hoa Hồng', DoanhThu: Number(hh.DoanhThu || 0), TyLeHoaHong: Number(hh.TyLeHoaHong || 0), SoTienHoaHong: Number(hh.SoTienHoaHong || 0), AnhChungTu: hh.AnhChungTu || '', GhiChu: hh.GhiChu || '', TrangThaiThanhToan: hh.TrangThaiThanhToan || 'Chưa thanh toán', PhuongThucThanhToan: hh.PhuongThucThanhToan || '' });
     setFormError(null);
     setModalOpen(true);
@@ -647,22 +651,13 @@ export const CommissionManagement: React.FC<CommissionManagementProps> = ({
                   <label className="block font-semibold text-stone-700 mb-1">Nội dung công việc / Tên show cưới <span className="text-rose-500">*</span></label>
                   {formData.LoaiKhoan === 'Tiền Show' ? <>
                     <select required value={customShowTask ? 'Khác' : formData.NoiDung} onChange={(e) => {
-                      const fees: Record<string, number> = {'MK đám hỏi, rước dâu, nhà thờ':800000,'MK cô dâu Đám cưới':1000000,'MK chụp cổng 1c':300000,'MK chụp cổng 2c':500000,'MK tiệc tại tiệm':300000,'MK tiệc tại nhà khách':300000,'MK bà sui':500000,'Chụp TT Máy lẻ':1200000,'Chụp TT máy Tặng':500000,'Chụp PS máy Lẻ':2000000,'Chụp PS Kèm Máy TT':1500000,'Quay PS':3500000,'Quay TT':2500000};
-                      const value=e.target.value; setCustomShowTask(value==='Khác'); setFormData(prev=>({...prev,NoiDung:value==='Khác'?'':value,SoTienHoaHong:fees[value]??prev.SoTienHoaHong}));
+                      const value=e.target.value; const preset=getShowTaskPreset(showPrices,value); setCustomShowTask(value==='Khác'); setFormData(prev=>({...prev,NoiDung:value==='Khác'?'':value,SoTienHoaHong:preset?.fee??prev.SoTienHoaHong}));
                     }} className="w-full px-3 py-2 border border-stone-200 rounded-lg bg-white">
                       <option value="">-- Chọn công việc --</option>
-                      <option value="MK đám hỏi, rước dâu, nhà thờ">MK đám hỏi, rước dâu, nhà thờ — 800.000đ</option>
-                      <option value="MK cô dâu Đám cưới">MK cô dâu Đám cưới — 1.000.000đ</option>
-                      <option value="MK chụp cổng 1c">MK chụp cổng 1c — 300.000đ</option>
-                      <option value="MK chụp cổng 2c">MK chụp cổng 2c — 500.000đ</option>
-                      <option value="MK tiệc tại tiệm">MK tiệc tại tiệm — 300.000đ</option>
-                      <option value="MK tiệc tại nhà khách">MK tiệc tại nhà khách — 300.000đ</option>
-                      <option value="MK bà sui">MK bà sui — 500.000đ</option>
-                      <option value="Chụp TT Máy lẻ">Chụp TT Máy lẻ — 1.200.000đ</option>
-                      <option value="Chụp TT máy Tặng">Chụp TT máy Tặng — 500.000đ</option>
-                      <option value="Chụp PS máy Lẻ">Chụp PS máy Lẻ — 2.000.000đ</option>
-                      <option value="Chụp PS Kèm Máy TT">Chụp PS Kèm Máy TT — 1.500.000đ</option>
-                      <option value="Quay PS">Quay PS — 3.500.000đ</option><option value="Quay TT">Quay TT — 2.500.000đ</option><option value="Khác">Khác (tự nhập)</option>
+                      {showPrices.map(item => (
+                        <option key={item.label} value={item.label}>{item.label} — {item.fee.toLocaleString('vi-VN')}đ</option>
+                      ))}
+                      <option value="Khác">Khác (tự nhập)</option>
                     </select>
                     {customShowTask && <input type="text" required value={formData.NoiDung} onChange={e=>setFormData(prev=>({...prev,NoiDung:e.target.value}))} placeholder="Nhập nội dung công việc khác" className="mt-2 w-full px-3 py-2 border border-stone-200 rounded-lg" />}
                   </> : <input type="text" required value={formData.NoiDung} onChange={e=>setFormData({...formData,NoiDung:e.target.value})} placeholder="VD: Tên hợp đồng / khách hàng" className="w-full px-3 py-2 border border-stone-200 rounded-lg" />}
