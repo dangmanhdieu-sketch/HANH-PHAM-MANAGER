@@ -398,8 +398,8 @@ export const DailyShowCommissionModal: React.FC<DailyShowCommissionModalProps> =
                 }}
                 className="w-full px-3 py-2.5 border border-stone-200 rounded-lg bg-white focus:ring-1 focus:ring-[#bf954f]"
               >
-                <option value="Chưa thanh toán">Chưa thanh toán</option>
-                <option value="Đã thanh toán">Đã thanh toán</option>
+                <option value="Chưa thanh toán">Chưa thanh toán (cộng vào lương)</option>
+                <option value="Đã thanh toán">Đã thanh toán (đã nhận tiền, không cộng vào lương)</option>
               </select>
             </div>
             {trangThaiThanhToan === 'Đã thanh toán' && (

@@ -45,6 +45,7 @@ export type LoaiNgay =
   | 'Nghỉ phép có lương'
   | 'Nghỉ không lương'
   | 'Chưa vào làm'
+  | 'Đã nghỉ việc'
   | 'Ngày nghỉ cố định'
   | 'Chưa đến ngày';
 
@@ -65,6 +66,7 @@ export interface AttendancePayrollResult {
   NgayNghiPhepCoLuong: number;
   NgayNghiKhongLuong: number;
   NgayChuaVaoLam: number;
+  NgayDaNghiViec: number;
   SoNuaNgayBiTru: number;
   NgayVangDuocMien: number;
   SoNgayBiTru: number;
@@ -107,13 +109,14 @@ export function isPayrollMonthClosed(thang: string, today: string): boolean {
  * Công thức:
  *   Đơn giá ngày = Lương cơ bản / soChiaDonGia
  *   Số ngày bị trừ = max(0, Vắng không phép + Nghỉ phép có lương − Số ngày miễn trừ)
- *                  + Nghỉ không lương + Ngày chưa vào làm + 0,5 × Số nửa ngày bị trừ
+ *                  + Nghỉ không lương + Ngày chưa vào làm + Ngày đã nghỉ việc + 0,5 × Số nửa ngày bị trừ
  *   Khấu trừ chấm công = min(Lương cơ bản, Số ngày bị trừ × Đơn giá ngày)
  */
 export function computeAttendancePayroll(input: {
   thang: string; // MM/YYYY
   luongCoBan: number;
   ngayVaoLam?: string; // YYYY-MM-DD
+  ngayNghiViec?: string; // YYYY-MM-DD, ngày làm việc cuối cùng
   chamCong: ChamCong[]; // records of this employee (any month)
   approvedLeaves: ApprovedLeave[];
   today: string; // YYYY-MM-DD, studio timezone
@@ -160,6 +163,7 @@ export function computeAttendancePayroll(input: {
   let nghiCoLuong = 0;
   let nghiKhongLuong = 0;
   let chuaVaoLam = 0;
+  let daNghiViec = 0;
   let nuaNgayBiTru = 0;
 
   for (let d = 1; d <= daysInMonth; d++) {
@@ -173,6 +177,14 @@ export function computeAttendancePayroll(input: {
 
     const cc = byDate.get(day);
     if (cc) soGioLam += Number(cc.SoGioLam || 0);
+
+    // Sau ngày làm việc cuối thì không có lương, kể cả những ngày chưa tới.
+    if (input.ngayNghiViec && day > input.ngayNghiViec) {
+      ngayDaXet++;
+      daNghiViec++;
+      chiTiet.push({ Ngay: day, Loai: 'Đã nghỉ việc', Cong: 0 });
+      continue;
+    }
 
     // Hôm nay và các ngày sau chưa kết thúc: chỉ tính nếu đã có check-in.
     if (day >= input.today && !cc?.CheckIn) {
@@ -229,20 +241,20 @@ export function computeAttendancePayroll(input: {
 
   const ngayVangTinhMien = vangKhongPhep + nghiCoLuong;
   const ngayDuocMien = Math.min(ngayVangTinhMien, policy.soNgayNghiMienTru);
-  const soNgayBiTru = (ngayVangTinhMien - ngayDuocMien) + nghiKhongLuong + chuaVaoLam + nuaNgayBiTru * 0.5;
+  const soNgayBiTru = (ngayVangTinhMien - ngayDuocMien) + nghiKhongLuong + chuaVaoLam + daNghiViec + nuaNgayBiTru * 0.5;
   const khauTru = Math.min(luongCoBan, Math.round(soNgayBiTru * donGiaNgay));
   const thangDaKetThuc = isPayrollMonthClosed(input.thang, input.today);
 
   const fmt = (n: number) => Math.round(n).toLocaleString('vi-VN');
   const dienGiai = [
-    `Công chuẩn ${ngayCongChuan} ngày${thangDaKetThuc ? '' : ` (tháng chưa kết thúc, mới xét ${ngayDaXet} ngày)`}`,
-    `ngày công thực tế ${soNgayCong}`,
-    `vắng không chấm công/không phép ${vangKhongPhep}`,
-    `nghỉ phép có lương ${nghiCoLuong}`,
-    `nghỉ không lương ${nghiKhongLuong}`,
-    chuaVaoLam ? `chưa vào làm ${chuaVaoLam}` : '',
-    `nửa ngày bị trừ (trễ sau 09:30/thiếu check-out) ${nuaNgayBiTru}`,
-    `miễn trừ ${ngayDuocMien}/${policy.soNgayNghiMienTru} ngày`,
+    `Làm ${soNgayCong}/${ngayCongChuan} công${thangDaKetThuc ? '' : ` (mới tính ${ngayDaXet} ngày)`}`,
+    vangKhongPhep ? `vắng ${vangKhongPhep} ngày` : '',
+    nghiCoLuong ? `nghỉ phép ${nghiCoLuong} ngày` : '',
+    nghiKhongLuong ? `nghỉ không lương ${nghiKhongLuong} ngày` : '',
+    chuaVaoLam ? `chưa vào làm ${chuaVaoLam} ngày` : '',
+    daNghiViec ? `đã nghỉ việc ${daNghiViec} ngày` : '',
+    nuaNgayBiTru ? `trễ hoặc quên check-out ${nuaNgayBiTru} lần nửa công` : '',
+    ngayDuocMien ? `được miễn ${ngayDuocMien} ngày` : '',
     `trừ ${soNgayBiTru} ngày × ${fmt(donGiaNgay)}đ = ${fmt(khauTru)}đ`,
   ].filter(Boolean).join('; ') + '.';
 
@@ -255,6 +267,7 @@ export function computeAttendancePayroll(input: {
     NgayNghiPhepCoLuong: nghiCoLuong,
     NgayNghiKhongLuong: nghiKhongLuong,
     NgayChuaVaoLam: chuaVaoLam,
+    NgayDaNghiViec: daNghiViec,
     SoNuaNgayBiTru: nuaNgayBiTru,
     NgayVangDuocMien: ngayDuocMien,
     SoNgayBiTru: soNgayBiTru,

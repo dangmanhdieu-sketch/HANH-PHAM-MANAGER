@@ -24,10 +24,12 @@ import { ConfirmationModal } from '../../components/ConfirmationModal';
 import { MoneyInput } from '../../components/MoneyInput';
 import { api } from '../../api';
 import { useOptimisticList } from '../../utils/optimistic';
-import { currentMonthKey, todayKey } from '../../utils/month';
+import { formatMonthKeyLabel, todayKey } from '../../utils/month';
 
 interface CommissionManagementProps {
   commissionList: HoaHong[];
+  /** Tháng đang xem (YYYY-MM), dùng chung với bảng lương. */
+  month: string;
   staffList: NhanVien[];
   onRefresh: () => void;
   /** Light refresh of payroll only, after an approval changed a payslip. */
@@ -36,15 +38,14 @@ interface CommissionManagementProps {
 
 export const CommissionManagement: React.FC<CommissionManagementProps> = ({
   commissionList,
+  month: selectedMonth,
   staffList,
   onRefresh,
   onPayrollChanged,
 }) => {
-  const [selectedStaffId, setSelectedStaffId] = useState<string>(staffList[0]?.NhanVienID || '');
+  const [selectedStaffId, setSelectedStaffId] = useState<string>('');
   const [selectedBranch, setSelectedBranch] = useState<string>('ALL');
   const [selectedStatus, setSelectedStatus] = useState<string>('ALL');
-  const [selectedMonth, setSelectedMonth] = useState<string>(() => currentMonthKey());
-  const [selectedDate, setSelectedDate] = useState<string>(() => todayKey());
   const [showPendingQueue, setShowPendingQueue] = useState(false);
   const [editingCommission, setEditingCommission] = useState<HoaHong | null>(null);
   const [selectedType, setSelectedType] = useState<string>('ALL');
@@ -136,7 +137,7 @@ export const CommissionManagement: React.FC<CommissionManagementProps> = ({
   const filteredList = currentCommissionList.filter((hh) => {
     // Pending review queue is global: never hide an employee's request
     // because the current month, staff, branch or category filters differ.
-    const matchStaff = showPendingQueue || hh.NhanVienID === selectedStaffId;
+    const matchStaff = showPendingQueue || !selectedStaffId || hh.NhanVienID === selectedStaffId;
     const matchBranch = showPendingQueue || selectedBranch === 'ALL' || hh.ChiNhanh === selectedBranch;
     const matchStatus = showPendingQueue ? hh.TrangThai === 'Chờ duyệt' : (selectedStatus === 'ALL' || hh.TrangThai === selectedStatus);
     const matchMonth = showPendingQueue || (hh.Ngay || '').startsWith(selectedMonth);
@@ -151,10 +152,6 @@ export const CommissionManagement: React.FC<CommissionManagementProps> = ({
   });
 
   // Calculate metrics
-  const totalApprovedMoney = filteredList
-    .filter((hh) => hh.TrangThai === 'Đã duyệt')
-    .reduce((sum, hh) => sum + hh.SoTienHoaHong, 0);
-
   const pendingList = currentCommissionList.filter((hh) => hh.TrangThai === 'Chờ duyệt');
   const totalPendingMoney = pendingList.reduce((sum, hh) => sum + hh.SoTienHoaHong, 0);
 
@@ -212,6 +209,7 @@ export const CommissionManagement: React.FC<CommissionManagementProps> = ({
           NhanVienID: formData.NhanVienID, Ngay: formData.Ngay, NoiDung: formData.NoiDung, ChiNhanh: formData.ChiNhanh as 'HP_DONG_XOAI' | 'HP_BINH_LONG',
           LoaiKhoan: formData.LoaiKhoan, DoanhThu: formData.DoanhThu,
           TyLeHoaHong: formData.TyLeHoaHong, SoTienHoaHong: computedAmount, GhiChu: formData.GhiChu,
+          TrangThaiThanhToan: formData.TrangThaiThanhToan, PhuongThucThanhToan: formData.PhuongThucThanhToan,
         });
       } else {
         await api.commission.create({ ...formData, SoTienHoaHong: computedAmount });
@@ -320,7 +318,7 @@ export const CommissionManagement: React.FC<CommissionManagementProps> = ({
 
       {/* PENDING NOTIFICATION STRIP FOR ADMIN */}
       {pendingList.length > 0 && (
-        <div className="p-4 bg-gradient-to-r from-amber-500/10 via-amber-500/5 to-transparent border border-amber-300 rounded-2xl flex items-center justify-between gap-4">
+        <div className="p-4 bg-gradient-to-r from-amber-500/10 via-amber-500/5 to-transparent border border-amber-300 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div className="flex items-center gap-3">
             <div className="p-2.5 rounded-xl bg-amber-500 text-white shadow-sm animate-pulse">
               <Clock className="w-5 h-5" />
@@ -330,13 +328,13 @@ export const CommissionManagement: React.FC<CommissionManagementProps> = ({
                 Có {pendingList.length} phiếu kê khai đang chờ Admin phê duyệt!
               </p>
               <p className="text-xs text-amber-700 mt-0.5">
-                Tổng số tiền chờ duyệt: <strong>{formatNumber(totalPendingMoney)} VNĐ</strong>. Sau khi duyệt, khoản này sẽ tự động cộng vào bảng lương tháng tương ứng của nhân viên.
+                Tổng số tiền chờ duyệt: <strong>{formatNumber(totalPendingMoney)} VNĐ</strong>. Duyệt xong sẽ tự cộng vào lương, trừ khoản đã trả riêng.
               </p>
             </div>
           </div>
           <button
             type="button"
-            onClick={() => { setShowPendingQueue(true); setSelectedStatus('Chờ duyệt'); setSelectedStaffId(''); setSelectedDate(''); }}
+            onClick={() => { setShowPendingQueue(true); setSelectedStatus('Chờ duyệt'); setSelectedStaffId(''); }}
             className="px-4 py-2 bg-amber-600 hover:bg-amber-700 text-white rounded-xl text-xs font-bold uppercase tracking-wider transition shadow-sm whitespace-nowrap"
           >
             Xem phiếu chờ duyệt
@@ -351,7 +349,7 @@ export const CommissionManagement: React.FC<CommissionManagementProps> = ({
             <h2 className="font-bold text-stone-900">Tổng hợp hoa hồng toàn studio</h2>
             <p className="text-[11px] text-stone-500">Số liệu cộng gộp tất cả nhân viên trong tháng đang chọn</p>
           </div>
-          <span className="text-xs font-semibold text-stone-600">{selectedMonth}</span>
+          <span className="text-xs font-semibold text-stone-600">{formatMonthKeyLabel(selectedMonth)}</span>
         </div>
         <div className="grid grid-cols-2 gap-3 p-4 sm:grid-cols-3 xl:grid-cols-5">
           <div className="rounded-xl bg-[#FAF8F5] p-3">
@@ -381,44 +379,14 @@ export const CommissionManagement: React.FC<CommissionManagementProps> = ({
         </div>
       </section>
 
-      {/* KPI mini strip */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-        <div className="p-4 bg-white rounded-2xl border border-[#E7DFD5] shadow-sm flex items-center justify-between">
-          <div>
-            <p className="text-[10px] uppercase font-bold text-stone-400">Khoản Đã Duyệt (Cộng Vào Lương)</p>
-            <p className="text-2xl font-bold font-bridal text-emerald-800 mt-1">
-              +{formatNumber(totalApprovedMoney)} VNĐ
-            </p>
-          </div>
-          <div className="p-3 rounded-xl bg-emerald-50 text-emerald-700 border border-emerald-200">
-            <CheckCircle className="w-5 h-5" />
-          </div>
-        </div>
-
-        <div className="p-4 bg-white rounded-2xl border border-[#E7DFD5] shadow-sm flex items-center justify-between">
-          <div>
-            <p className="text-[10px] uppercase font-bold text-stone-400">Khoản Chờ Admin Duyệt</p>
-            <p className="text-2xl font-bold font-bridal text-amber-800 mt-1">
-              {formatNumber(totalPendingMoney)} VNĐ
-            </p>
-          </div>
-          <div className="p-3 rounded-xl bg-amber-50 text-amber-700 border border-amber-200">
-            <AlertCircle className="w-5 h-5" />
-          </div>
-        </div>
-      </div>
-
-      {/* Filters: one employee, month, day and status */}
+      {/* Filters: employee, status and type; the month comes from the payroll screen */}
       <div className="bg-white p-4 rounded-xl border border-[#E7DFD5] shadow-sm flex flex-col gap-3 text-xs">
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
           <label className="font-semibold text-stone-600">Nhân viên
             <select value={selectedStaffId} onChange={(e) => { setSelectedStaffId(e.target.value); setShowPendingQueue(false); }} className="mt-1 w-full px-3 py-2 border border-stone-200 rounded-lg bg-white font-normal">
-              <option value="">-- Chọn nhân viên --</option>
+              <option value="">Tất cả nhân viên</option>
               {staffList.map((staff) => <option key={staff.NhanVienID} value={staff.NhanVienID}>{staff.HoTen}</option>)}
             </select>
-          </label>
-          <label className="font-semibold text-stone-600">Tháng
-            <input type="month" value={selectedMonth} onChange={(e) => { setSelectedMonth(e.target.value); setSelectedDate(''); setShowPendingQueue(false); }} className="mt-1 w-full px-3 py-2 border border-stone-200 rounded-lg bg-white font-normal" />
           </label>
           <label className="font-semibold text-stone-600">Trạng thái
             <select value={selectedStatus} onChange={(e) => setSelectedStatus(e.target.value)} className="mt-1 w-full px-3 py-2 border border-stone-200 rounded-lg bg-white font-normal">
@@ -432,8 +400,8 @@ export const CommissionManagement: React.FC<CommissionManagementProps> = ({
           </label>
         </div>
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <p className="text-[11px] text-stone-500">{showPendingQueue ? 'Danh sách tất cả phiếu đang chờ duyệt (mọi tháng) để không bỏ sót phiếu cũ chưa duyệt.' : 'Chọn nhân viên và tháng/năm để xem toàn bộ hoa hồng, tiền show trong tháng.'}</p>
-          {showPendingQueue && <button type="button" onClick={() => { setShowPendingQueue(false); setSelectedStaffId(staffList[0]?.NhanVienID || ''); setSelectedDate(todayKey()); setSelectedStatus('ALL'); }} className="rounded-lg bg-stone-900 px-3 py-2 text-xs font-semibold text-white">Quay lại theo nhân viên</button>}
+          <p className="text-[11px] text-stone-500">{showPendingQueue ? 'Danh sách tất cả phiếu đang chờ duyệt (mọi tháng) để không bỏ sót phiếu cũ chưa duyệt.' : 'Khoản ghi "Đã thanh toán" là đã trả riêng, không cộng vào lương.'}</p>
+          {showPendingQueue && <button type="button" onClick={() => { setShowPendingQueue(false); setSelectedStaffId(''); setSelectedStatus('ALL'); }} className="rounded-lg bg-stone-900 px-3 py-2 text-xs font-semibold text-white">Quay lại theo nhân viên</button>}
         </div>
       </div>
 
@@ -491,6 +459,9 @@ export const CommissionManagement: React.FC<CommissionManagementProps> = ({
                               Kê khai bởi Nhân viên
                             </span>
                           )}
+                          {hh.TrangThaiThanhToan === 'Đã thanh toán' && (
+                            <span className="rounded border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 text-[9px] font-medium text-emerald-700">Đã trả riêng</span>
+                          )}
                           {hh.GhiChu && <span className="text-[10px] text-stone-400 italic truncate">{hh.GhiChu}</span>}
                         </div>
                       </td>
@@ -534,7 +505,7 @@ export const CommissionManagement: React.FC<CommissionManagementProps> = ({
                                 onClick={() => setApproveConfirmHH({ hh, dongY: true })}
                                 className="px-3 py-1 bg-stone-900 hover:bg-stone-800 text-[#dfc79f] rounded-lg font-bold text-[10px] uppercase transition border border-[#c5a059]/60 shadow-sm"
                               >
-                                DUYỆT & CỘNG LƯƠNG
+                                {hh.TrangThaiThanhToan === 'Đã thanh toán' ? 'DUYỆT' : 'DUYỆT & CỘNG LƯƠNG'}
                               </button>
                               <button
                                 type="button"
@@ -716,7 +687,7 @@ export const CommissionManagement: React.FC<CommissionManagementProps> = ({
                 )}
 
                 <div className="col-span-2 grid grid-cols-1 sm:grid-cols-2 gap-3 rounded-xl border border-stone-200 p-3">
-                  <div><label className="block font-semibold text-stone-700 mb-1">Trạng thái thanh toán</label><select value={formData.TrangThaiThanhToan} onChange={e=>setFormData(prev=>({...prev,TrangThaiThanhToan:e.target.value as 'Đã thanh toán'|'Chưa thanh toán',PhuongThucThanhToan:e.target.value==='Chưa thanh toán'?'':prev.PhuongThucThanhToan}))} className="w-full px-3 py-2 border border-stone-200 rounded-lg bg-white"><option value="Chưa thanh toán">Chưa thanh toán</option><option value="Đã thanh toán">Đã thanh toán</option></select></div>
+                  <div><label className="block font-semibold text-stone-700 mb-1">Đã trả riêng cho nhân viên chưa?</label><select value={formData.TrangThaiThanhToan} onChange={e=>setFormData(prev=>({...prev,TrangThaiThanhToan:e.target.value as 'Đã thanh toán'|'Chưa thanh toán',PhuongThucThanhToan:e.target.value==='Chưa thanh toán'?'':prev.PhuongThucThanhToan}))} className="w-full px-3 py-2 border border-stone-200 rounded-lg bg-white"><option value="Chưa thanh toán">Chưa, cộng vào lương</option><option value="Đã thanh toán">Đã thanh toán, không cộng vào lương</option></select></div>
                   {formData.TrangThaiThanhToan==='Đã thanh toán' && <div><label className="block font-semibold text-stone-700 mb-1">Phương thức thanh toán</label><select required value={formData.PhuongThucThanhToan} onChange={e=>setFormData(prev=>({...prev,PhuongThucThanhToan:e.target.value as 'Chuyển khoản'|'Tiền mặt'|''}))} className="w-full px-3 py-2 border border-stone-200 rounded-lg bg-white"><option value="">-- Chọn phương thức --</option><option value="Chuyển khoản">Chuyển khoản</option><option value="Tiền mặt">Tiền mặt</option></select></div>}
                 </div>
                 <div className="col-span-2">

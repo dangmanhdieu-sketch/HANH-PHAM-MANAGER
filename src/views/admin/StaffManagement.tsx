@@ -70,6 +70,7 @@ export const StaffManagement: React.FC<StaffManagementProps> = ({
     LuongCoBan: 12000000,
     NgayVaoLam: new Date().toISOString().split('T')[0],
     TrangThai: 'Đang Làm' as TrangThaiNhanVien,
+    NgayNghiViec: '',
     Quyen: 'Nhân viên' as QuyenNguoiDung,
     AnhNhanVien: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=400&q=80',
     MatKhau: '123456',
@@ -144,6 +145,7 @@ export const StaffManagement: React.FC<StaffManagementProps> = ({
       LuongCoBan: 12000000,
       NgayVaoLam: new Date().toISOString().split('T')[0],
       TrangThai: 'Đang Làm',
+      NgayNghiViec: '',
       Quyen: 'Nhân viên',
       AnhNhanVien: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=400&q=80',
       MatKhau: initialPass,
@@ -168,6 +170,7 @@ export const StaffManagement: React.FC<StaffManagementProps> = ({
       LuongCoBan: staff.LuongCoBan,
       NgayVaoLam: staff.NgayVaoLam,
       TrangThai: staff.TrangThai,
+      NgayNghiViec: staff.NgayNghiViec || '',
       Quyen: staff.Quyen,
       AnhNhanVien: staff.AnhNhanVien,
       MatKhau: '', // Leave blank unless resetting
@@ -756,6 +759,19 @@ HẠNH PHẠM MANAGER`;
                       <option value="Nghỉ">Nghỉ (Đã chấm dứt hợp đồng)</option>
                     </select>
                   </div>
+
+                  {formData.TrangThai === 'Nghỉ' && (
+                    <div>
+                      <label className="block font-semibold text-stone-700 mb-1">Ngày Làm Việc Cuối</label>
+                      <input
+                        type="date"
+                        value={formData.NgayNghiViec}
+                        onChange={(e) => setFormData({ ...formData, NgayNghiViec: e.target.value })}
+                        className="w-full px-3 py-2 border border-stone-200 rounded-lg focus:ring-1 focus:ring-[#bf954f]"
+                      />
+                      <p className="mt-1 text-[10px] text-stone-500">Lương tháng cuối tính đến hết ngày này. Để trống thì lấy hôm nay.</p>
+                    </div>
+                  )}
 
                   <div>
                     <label className="block font-semibold text-stone-700 mb-1">Phân Quyền Hệ Thống</label>

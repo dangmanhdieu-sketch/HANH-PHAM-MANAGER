@@ -18,6 +18,8 @@ export interface NhanVien {
   LuongCoBan: number;
   NgayVaoLam: string;
   TrangThai: TrangThaiNhanVien;
+  /** Ngày làm việc cuối cùng (YYYY-MM-DD), chỉ có khi TrangThai = 'Nghỉ'. */
+  NgayNghiViec?: string;
   AnhNhanVien: string;
   Quyen: QuyenNguoiDung;
   MatKhau?: string; // Hashed password
@@ -98,6 +100,14 @@ export interface Luong {
   DienGiaiChamCong?: string;
   /** Thời điểm đối chiếu chấm công gần nhất. */
   DongBoChamCongLuc?: string;
+  /** Phần hoa hồng / show của tháng trước được duyệt muộn, đã gồm trong HoaHong. */
+  HoaHongKyTruoc?: number;
+  /** Hoa hồng / show của tháng đã trả riêng, không cộng vào thực lãnh. */
+  HoaHongDaTra?: number;
+  /** Nợ (tạm ứng, khấu trừ vượt lương) chuyển từ kỳ trước sang. */
+  NoKyTruoc?: number;
+  /** Nợ còn lại của kỳ này, chuyển sang kỳ sau. */
+  NoChuyenSau?: number;
   TongLuong: number;
   ThucLanh: number;
   TrangThai: TrangThaiLuong;

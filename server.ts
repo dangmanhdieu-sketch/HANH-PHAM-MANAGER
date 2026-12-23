@@ -11,6 +11,7 @@ import { findPresetInShowDescription, calcShowPayout } from './src/utils/showPri
 import { inventoryService } from './server/inventory.ts';
 import { createHmac, hkdfSync, randomBytes, timingSafeEqual } from 'node:crypto';
 import { uploadInventoryImage, trashInventoryImage, uploadAttendancePhoto, getAttendancePhotoDataUrl, createGoogleDriveAuthorizationUrl, exchangeGoogleDriveCode } from './server/drive.ts';
+import { isPayrollMonthClosed } from './server/payrollAttendance.ts';
 import { automationManager } from './server/automation.ts';
 import { startDailyDriveBackup } from './server/driveBackup.ts';
 import type { NhanVien, QuanLyModule, QuanLyRecord } from './src/types.ts';
@@ -1728,6 +1729,11 @@ app.get('/api/luong', authenticateToken, (req: AuthRequest, res: Response) => {
   // Security Check: Non-admins can only see their own salary records
   const targetNhanVienId = user.Quyen === 'Admin' ? nhanVienId : user.NhanVienID;
 
+  // Mở bảng lương là số liệu đã khớp với chấm công, hoa hồng và tạm ứng mới nhất.
+  if (user.Quyen === 'Admin' && dbService.syncPayroll()) {
+    void persistMutationWithRetry().catch((error) => console.error('[Payroll] Chưa lưu được bảng lương tự tính:', error?.message || error));
+  }
+
   const list = dbService.getLuongList({
     thang,
     trangThai,
@@ -1808,26 +1814,32 @@ app.put('/api/luong/:id', authenticateToken, requireAdmin, (req: AuthRequest, re
   }
 });
 
-// Đối chiếu lại chấm công vào phiếu lương đang chờ duyệt
-app.post('/api/luong/:id/tinh-lai-cong', authenticateToken, requireAdmin, (req: AuthRequest, res: Response) => {
+// DUYỆT LƯƠNG (Chờ duyệt -> Đã duyệt)
+// Duyệt hoặc xác nhận đã trả cho cả tháng
+app.post('/api/luong/ca-thang/:action', authenticateToken, requireAdmin, (req: AuthRequest, res: Response) => {
   try {
-    const updated = dbService.refreshLuongAttendance(req.params.id, {
+    const { action } = req.params;
+    if (action !== 'duyet' && action !== 'thanh-toan') return res.status(400).json({ error: 'Thao tác không hợp lệ.' });
+    const result = dbService.xuLyLuongCaThang(String(req.body?.thang || ''), action, {
       HoTen: req.user!.HoTen,
       Email: req.user!.Email,
     });
-    return res.json({ message: 'Đã đối chiếu lại chấm công vào bảng lương.', luong: updated });
+    return res.json(result);
   } catch (err: any) {
-    return res.status(400).json({ error: err.message || 'Không thể đối chiếu chấm công.' });
+    return res.status(400).json({ error: err.message });
   }
 });
 
-// DUYỆT LƯƠNG (Chờ duyệt -> Đã duyệt)
-app.post('/api/luong/:id/dong-bo-hoa-hong', authenticateToken, requireAdmin, (req: AuthRequest, res: Response) => {
+// Mở lại phiếu đã duyệt nhưng chưa thanh toán
+app.post('/api/luong/:id/mo-lai', authenticateToken, requireAdmin, (req: AuthRequest, res: Response) => {
   try {
-    const updated = dbService.reconcilePendingPayrollCommissions(req.params.id);
-    return res.json({ message: 'Đã đồng bộ hoa hồng theo sổ đã duyệt.', luong: updated });
+    const updated = dbService.moLaiLuong(req.params.id, {
+      HoTen: req.user!.HoTen,
+      Email: req.user!.Email,
+    });
+    return res.json({ message: 'Đã mở lại phiếu lương.', luong: updated });
   } catch (err: any) {
-    return res.status(400).json({ error: err.message || 'Không thể đồng bộ hoa hồng.' });
+    return res.status(400).json({ error: err.message });
   }
 });
 
@@ -2036,7 +2048,8 @@ app.get('/api/thongke', authenticateToken, (req: AuthRequest, res: Response) => 
     return res.json({
       kpis: raw.THONGKE,
       todayChamCong: raw.CHAMCONG.filter((cc) => cc.Ngay === getAppTodayDate()),
-      pendingLuong: raw.LUONG.filter((l) => l.TrangThai === 'Chờ duyệt'),
+      // Phiếu của tháng đang chạy mới là tạm tính, chưa cần duyệt.
+      pendingLuong: raw.LUONG.filter((l) => l.TrangThai === 'Chờ duyệt' && isPayrollMonthClosed(l.Thang, getAppTodayDate())),
       paidLuong: raw.LUONG.filter((l) => l.TrangThai === 'Đã thanh toán'),
       // Dashboard needs aggregate commission/payroll figures, not the full
       // commission ledger with receipt photos. Keep the 28MB ledger off the
@@ -2044,13 +2057,13 @@ app.get('/api/thongke', authenticateToken, (req: AuthRequest, res: Response) => 
       approvedCommissionTotal: raw.HOAHONG.reduce((sum, item) =>
         item.TrangThai === 'Đã duyệt' && String(item.Ngay || '').startsWith(currentMonthPrefix) ? sum + (Number(item.SoTienHoaHong) || 0) : sum, 0),
       pendingPayrollTotal: raw.LUONG.reduce((sum, item) =>
-        item.TrangThai === 'Chờ duyệt' ? sum + (Number(item.ThucLanh) || 0) : sum, 0),
+        item.TrangThai === 'Chờ duyệt' && isPayrollMonthClosed(item.Thang, getAppTodayDate()) ? sum + (Number(item.ThucLanh) || 0) : sum, 0),
       automation: automationManager.getStatus(),
     });
   } else {
     // Employee perspective stats
     const myAttendance = raw.CHAMCONG.filter((cc) => cc.NhanVienID === user.NhanVienID);
-    const myLuong = raw.LUONG.filter((l) => l.NhanVienID === user.NhanVienID);
+    const myLuong = dbService.getLuongList({ nhanVienId: user.NhanVienID });
     const myHoaHong = raw.HOAHONG.filter((hh) => hh.NhanVienID === user.NhanVienID);
 
     return res.json({
@@ -2256,11 +2269,11 @@ app.get('/api/export/:table', authenticateToken, requireAdmin, (req: AuthRequest
       )
       .join('\n');
   } else if (table === 'luong') {
-    csv = ['Mã Lương,Mã NV,Họ Tên,Tháng,Lương Cơ Bản,Ngày Công,Số Giờ,Phụ Cấp,Thưởng,Hoa Hồng,Phạt,Tạm Ứng,Tổng Lương,Thực Lãnh,Trạng Thái,Người Duyệt,Người Thanh Toán']
+    csv = ['Mã Lương,Mã NV,Họ Tên,Tháng,Lương Cơ Bản,Ngày Công,Số Giờ,Phụ Cấp,Thưởng,Hoa Hồng,Khấu Trừ Chấm Công,Phạt,Tạm Ứng,Nợ Kỳ Trước,Tổng Lương,Thực Lãnh,Trạng Thái,Người Duyệt,Người Thanh Toán']
       .concat(
         raw.LUONG.map(
           (l) =>
-            `"${l.LuongID}","${l.NhanVienID}","${l.HoTen}","${l.Thang}",${l.LuongCoBan},${l.SoNgayCong},${l.SoGioLam},${l.PhuCap},${l.Thuong},${l.HoaHong},${l.Phat},${l.TamUng},${l.TongLuong},${l.ThucLanh},"${l.TrangThai}","${l.NguoiDuyet || ''}","${l.NguoiThanhToan || ''}"`
+            `"${l.LuongID}","${l.NhanVienID}","${l.HoTen}","${l.Thang}",${l.LuongCoBan},${l.SoNgayCong},${l.SoGioLam},${l.PhuCap},${l.Thuong},${l.HoaHong},${l.KhauTruChamCong || 0},${l.Phat},${l.TamUng},${l.NoKyTruoc || 0},${l.TongLuong},${l.ThucLanh},"${l.TrangThai}","${l.NguoiDuyet || ''}","${l.NguoiThanhToan || ''}"`
         )
       )
       .join('\n');
