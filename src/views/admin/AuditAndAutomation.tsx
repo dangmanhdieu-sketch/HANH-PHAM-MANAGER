@@ -286,10 +286,10 @@ export const AuditAndAutomation: React.FC<AuditAndAutomationProps> = ({ onRefres
             </div>
             <div>
               <h2 className="text-base font-bold font-bridal text-stone-900">
-                SCHEDULED AUTOMATION: TỰ ĐỘNG TẠO LƯƠNG THÁNG
+                TỰ ĐỘNG TÍNH BẢNG LƯƠNG
               </h2>
               <p className="text-xs text-stone-500">
-                Chạy định kỳ vào ngày 1 hàng tháng, giờ Việt Nam (GMT+7) với thuật toán chống trùng lặp.
+                App tính lại phiếu chờ duyệt mỗi giờ và mỗi khi mở Bảng lương. Phiếu đã duyệt không bị thay đổi.
               </p>
             </div>
           </div>
@@ -304,14 +304,14 @@ export const AuditAndAutomation: React.FC<AuditAndAutomationProps> = ({ onRefres
           <div className="p-4 bg-[#FAF8F5] rounded-xl border border-[#E7DFD5]">
             <span className="text-stone-400 font-semibold uppercase text-[10px]">Quy luật kích hoạt</span>
             <p className="text-stone-900 font-bold text-sm mt-1">
-              {automationStatus?.schedulePattern || 'Ngày 1 hàng tháng lúc 00:05 (GMT+7)'}
+              {automationStatus?.schedulePattern || 'Mỗi giờ'}
             </p>
           </div>
 
           <div className="p-4 bg-[#FAF8F5] rounded-xl border border-[#E7DFD5]">
             <span className="text-stone-400 font-semibold uppercase text-[10px]">Thời điểm chạy kế tiếp</span>
             <p className="text-indigo-900 font-bold text-sm mt-1">
-              {automationStatus?.nextScheduledRun || '01/11/2026 lúc 00:05 (GMT+7)'}
+              {automationStatus?.nextScheduledRun || 'Trong vòng 1 giờ tới'}
             </p>
           </div>
 
@@ -325,7 +325,7 @@ export const AuditAndAutomation: React.FC<AuditAndAutomationProps> = ({ onRefres
 
         <div className="flex flex-col sm:flex-row items-center justify-between gap-3 pt-2">
           <p className="text-xs text-stone-500">
-            * Cả Automation và nút tạo lương thủ công đều sử dụng chung module kiểm tra chống trùng lặp theo Mã NV và Tháng.
+            * Nút này tính lại lương tháng trước ngay lập tức, không tạo trùng phiếu.
           </p>
           <button
             type="button"
@@ -334,7 +334,7 @@ export const AuditAndAutomation: React.FC<AuditAndAutomationProps> = ({ onRefres
             className="flex items-center gap-2 px-5 py-2.5 bg-stone-900 hover:bg-stone-800 text-white rounded-xl text-xs font-bold uppercase tracking-wider transition shadow-md disabled:opacity-50"
           >
             <Play className="w-4 h-4 text-[#c5a059]" />
-            <span>{runningAuto ? 'Đang kích hoạt...' : 'Kích hoạt Automation ngay'}</span>
+            <span>{runningAuto ? 'Đang tính...' : 'Tính lại lương tháng trước'}</span>
           </button>
         </div>
       </div>

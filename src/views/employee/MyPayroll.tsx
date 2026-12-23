@@ -3,6 +3,8 @@ import { DollarSign, Printer, CheckCircle, Clock, Sparkles, X, Shield, Download 
 import type { Luong, NhanVien, TamUng } from '../../types';
 import { api } from '../../api';
 import { currentPayrollMonth, todayKey } from '../../utils/month';
+import { downloadPayslipPdf } from '../../utils/payslipPdf';
+import { payslipLines, payslipStatus } from '../../utils/payslip';
 
 interface MyPayrollProps {
   currentUser: NhanVien;
@@ -23,27 +25,11 @@ export const MyPayroll: React.FC<MyPayrollProps> = ({ currentUser, payrollList, 
   const [advanceLoading, setAdvanceLoading] = useState(false);
   const [pdfLoading, setPdfLoading] = useState(false);
 
-  const downloadPayslipPdf = async () => {
+  const handleDownloadPdf = async () => {
     if (!selectedPayslip) return;
-    const el = document.getElementById('employee-payslip-area');
-    if (!el) return;
     setPdfLoading(true);
     try {
-      const html2canvas = (await import('html2canvas-pro')).default;
-      const { jsPDF } = await import('jspdf');
-      const canvas = await html2canvas(el, { scale: 2, useCORS: true, backgroundColor: '#ffffff' });
-      const imgData = canvas.toDataURL('image/png');
-      const imgAspect = canvas.height / canvas.width;
-      const pageW = 210;
-      const pageH = 297;
-      const usableW = pageW - 16;
-      const usableH = pageH - 16;
-      const imgRenderedH = usableW * imgAspect;
-      const pdf = imgRenderedH > usableH
-        ? new jsPDF({ orientation: 'portrait', unit: 'mm', format: [pageW, 16 + imgRenderedH] })
-        : new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
-      pdf.addImage(imgData, 'PNG', 8, 8, usableW, usableW * imgAspect);
-      pdf.save(`phieu-luong-${selectedPayslip.HoTen.replace(/\s+/g, '-')}-${selectedPayslip.Thang}.pdf`);
+      await downloadPayslipPdf(selectedPayslip);
     } catch (err) {
       console.error('PDF export error:', err);
       alert('Không thể tạo PDF. Vui lòng thử lại.');
@@ -122,7 +108,7 @@ export const MyPayroll: React.FC<MyPayrollProps> = ({ currentUser, payrollList, 
           >
             {payrollList.map((l) => (
               <option key={l.LuongID} value={l.LuongID}>
-                Tháng {l.Thang} ({l.TrangThai} - {l.ThucLanh.toLocaleString('vi-VN')} đ)
+                Tháng {l.Thang} ({payslipStatus(l)} - {l.ThucLanh.toLocaleString('vi-VN')} đ)
               </option>
             ))}
           </select>
@@ -139,7 +125,7 @@ export const MyPayroll: React.FC<MyPayrollProps> = ({ currentUser, payrollList, 
           <DollarSign className="w-12 h-12 mx-auto text-stone-300" />
           <h3 className="text-lg font-bold font-bridal text-stone-700">Chưa Có Phiếu Lương</h3>
           <p className="text-xs text-stone-500 max-w-sm mx-auto">
-            Bảng lương của bạn đang được phòng quản trị tổng hợp hoặc sẽ được tạo tự động vào ngày 1 hàng tháng.
+            Bảng lương của bạn đang được phòng quản trị tổng hợp và sẽ tự hiện ở đây.
           </p>
         </div>
       ) : selectedPayslip ? (
@@ -173,11 +159,11 @@ export const MyPayroll: React.FC<MyPayrollProps> = ({ currentUser, payrollList, 
                   ) : (
                     <Clock className="w-3.5 h-3.5" />
                   )}
-                  {selectedPayslip.TrangThai}
+                  {payslipStatus(selectedPayslip)}
                 </span>
                 <button
                   type="button"
-                  onClick={() => void downloadPayslipPdf()}
+                  onClick={() => void handleDownloadPdf()}
                   disabled={pdfLoading}
                   className="flex items-center gap-1.5 mt-1 px-3 py-1.5 bg-stone-900 hover:bg-stone-800 disabled:opacity-60 text-white rounded-lg text-[11px] font-semibold transition"
                 >
@@ -216,63 +202,19 @@ export const MyPayroll: React.FC<MyPayrollProps> = ({ currentUser, payrollList, 
               </h3>
 
               <div className="divide-y divide-stone-100 text-xs">
-                <div className="flex justify-between py-2.5">
-                  <span className="text-stone-600">1. Lương cơ bản theo hợp đồng</span>
-                  <span className="font-mono font-semibold text-stone-900">
-                    {selectedPayslip.LuongCoBan.toLocaleString('vi-VN')} đ
-                  </span>
-                </div>
-
-                <div className="flex justify-between py-2.5">
-                  <span className="text-stone-600">2. Phụ cấp công việc (Ăn trưa, xăng xe)</span>
-                  <span className="font-mono font-semibold text-emerald-700">
-                    +{selectedPayslip.PhuCap.toLocaleString('vi-VN')} đ
-                  </span>
-                </div>
-
-                <div className="flex justify-between py-2.5">
-                  <span className="text-stone-600">3. Thưởng thành tích & KPI</span>
-                  <span className="font-mono font-semibold text-emerald-700">
-                    +{selectedPayslip.Thuong.toLocaleString('vi-VN')} đ
-                  </span>
-                </div>
-
-                <div className="flex justify-between py-2.5 bg-[#FAF8F5]/60 px-2 rounded-lg">
-                  <span className="font-semibold text-stone-800 flex items-center gap-1.5">
-                    <Sparkles className="w-3.5 h-3.5 text-[#bf954f]" />
-                    4. Hoa hồng hợp đồng váy cưới / makeup đã duyệt
-                  </span>
-                  <span className="font-mono font-bold text-[#a97d3e]">
-                    +{selectedPayslip.HoaHong.toLocaleString('vi-VN')} đ
-                  </span>
-                </div>
-
-                <div className="flex justify-between gap-3 py-2.5">
-                  <span className="text-stone-600">
-                    5. Khấu trừ theo chấm công
-                    {selectedPayslip.DienGiaiChamCong && (
-                      <span className="mt-0.5 block text-[10px] leading-snug text-stone-400">{selectedPayslip.DienGiaiChamCong}</span>
-                    )}
-                  </span>
-                  <span className="font-mono text-rose-600 shrink-0">
-                    -{Number(selectedPayslip.KhauTruChamCong || 0).toLocaleString('vi-VN')} đ
-                  </span>
-                </div>
-
-                <div className="flex justify-between py-2.5">
-                  <span className="text-stone-600">6. Phạt vi phạm nội quy khác</span>
-                  <span className="font-mono text-rose-600">
-                    -{selectedPayslip.Phat.toLocaleString('vi-VN')} đ
-                  </span>
-                </div>
-
-                <div className="flex justify-between py-2.5">
-                  <span className="text-stone-600">7. Tạm ứng lương trong kỳ</span>
-                  <span className="font-mono text-rose-600">
-                    -{selectedPayslip.TamUng.toLocaleString('vi-VN')} đ
-                  </span>
-                </div>
+                {payslipLines(selectedPayslip).map((line) => (
+                  <div key={line.label} className="flex justify-between gap-3 py-2.5">
+                    <span className="text-stone-600">
+                      {line.label}
+                      {line.note && <span className="mt-0.5 block text-[10px] leading-snug text-stone-500">{line.note}</span>}
+                    </span>
+                    <span className={`shrink-0 font-mono font-semibold ${line.amount < 0 ? 'text-rose-600' : 'text-stone-900'}`}>{line.amount.toLocaleString('vi-VN')} đ</span>
+                  </div>
+                ))}
               </div>
+              {Number(selectedPayslip.NoChuyenSau) > 0 && (
+                <p className="rounded-xl bg-amber-50 p-3 text-xs text-amber-900">Còn {Number(selectedPayslip.NoChuyenSau).toLocaleString('vi-VN')} đ chưa trừ hết, chuyển sang tháng sau.</p>
+              )}
             </div>
 
             {/* Total Net Pay */}
@@ -286,7 +228,7 @@ export const MyPayroll: React.FC<MyPayrollProps> = ({ currentUser, payrollList, 
                 </p>
               </div>
               <div className="text-right text-xs text-stone-300">
-                <p>Trạng thái: <span className="font-bold text-[#dfc79f]">{selectedPayslip.TrangThai}</span></p>
+                <p>Trạng thái: <span className="font-bold text-[#dfc79f]">{payslipStatus(selectedPayslip)}</span></p>
                 {selectedPayslip.NgayThanhToan && (
                   <p className="text-[10px] text-stone-400 mt-1">
                     Đã chuyển khoản: {new Date(selectedPayslip.NgayThanhToan).toLocaleDateString('vi-VN')}
@@ -341,7 +283,7 @@ export const MyPayroll: React.FC<MyPayrollProps> = ({ currentUser, payrollList, 
                         : 'bg-amber-100 text-amber-800'
                     }`}
                   >
-                    {l.TrangThai}
+                    {payslipStatus(l)}
                   </span>
                 </button>
               ))}

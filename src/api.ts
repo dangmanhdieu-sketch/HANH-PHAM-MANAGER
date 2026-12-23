@@ -434,29 +434,6 @@ export const api = {
       );
     },
 
-    async generateMonth(
-      thang: string
-    ): Promise<{
-      message: string;
-      createdCount: number;
-      skippedCount: number;
-      updatedCount: number;
-      createdItems: string[];
-      skippedItems: string[];
-      updatedItems: string[];
-      thang: string;
-    }> {
-      return request(
-        '/api/luong/tao-thang',
-        {
-          method: 'POST',
-          body: JSON.stringify({
-            thang,
-          }),
-        }
-      );
-    },
-
     async delete(id: string): Promise<{ message: string }> {
       return request(`/api/luong/${encodeURIComponent(id)}`, { method: 'DELETE' });
     },
@@ -474,12 +451,13 @@ export const api = {
       );
     },
 
-    async refreshAttendance(id: string): Promise<{ message: string; luong: Luong }> {
-      return request('/api/luong/' + encodeURIComponent(id) + '/tinh-lai-cong', { method: 'POST' });
+    /** Duyệt hoặc xác nhận đã trả cho cả tháng. */
+    async bulk(thang: string, action: 'duyet' | 'thanh-toan'): Promise<{ luong: Luong[]; errors: string[] }> {
+      return request(`/api/luong/ca-thang/${action}`, { method: 'POST', body: JSON.stringify({ thang }) });
     },
 
-    async syncCommissions(id: string): Promise<{ message: string; luong: Luong }> {
-      return request('/api/luong/' + encodeURIComponent(id) + '/dong-bo-hoa-hong', { method: 'POST' });
+    async reopen(id: string): Promise<{ message: string; luong: Luong }> {
+      return request('/api/luong/' + encodeURIComponent(id) + '/mo-lai', { method: 'POST' });
     },
 
     async approve(
@@ -597,7 +575,7 @@ export const api = {
       );
     },
 
-    async update(id: string, data: { NhanVienID: string; Ngay: string; NoiDung: string; ChiNhanh?: 'HP_DONG_XOAI' | 'HP_BINH_LONG'; LoaiKhoan?: string; DoanhThu?: number; TyLeHoaHong?: number; SoTienHoaHong?: number; GhiChu?: string }): Promise<{ message: string; hoahong: HoaHong }> {
+    async update(id: string, data: { NhanVienID: string; Ngay: string; NoiDung: string; ChiNhanh?: 'HP_DONG_XOAI' | 'HP_BINH_LONG'; LoaiKhoan?: string; DoanhThu?: number; TyLeHoaHong?: number; SoTienHoaHong?: number; GhiChu?: string; TrangThaiThanhToan?: string; PhuongThucThanhToan?: string }): Promise<{ message: string; hoahong: HoaHong }> {
       return request(`/api/hoahong/${encodeURIComponent(id)}`, { method: 'PUT', body: JSON.stringify(data) });
     },
 

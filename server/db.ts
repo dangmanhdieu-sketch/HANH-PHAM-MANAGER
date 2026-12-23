@@ -22,7 +22,8 @@ import type {
   LoaiSanPhamKho,
   TrangThaiSanPhamKho,
 } from '../src/types.ts';
-import { computeAttendancePayroll, isPayrollMonthClosed, DEFAULT_ATTENDANCE_POLICY, type ApprovedLeave } from './payrollAttendance.ts';
+import { computeAttendancePayroll, isPayrollMonthClosed, parseThang, DEFAULT_ATTENDANCE_POLICY, type ApprovedLeave } from './payrollAttendance.ts';
+import { nextThang, previousThang, sameJson, thangKey, thangOfDate, PAYROLL_AUTO_FROM, PAYROLL_CARRY_FROM, PAYROLL_SYNC_FROM } from './payrollPeriod.ts';
 
 export const DEFAULT_THEME: AppDesignTheme = {
   brandName: 'HẠNH PHẠM MANAGER',
@@ -1760,7 +1761,7 @@ class DatabaseService {
     const chamCongHomNay = this.db.CHAMCONG.filter((cc) => cc.Ngay === today && cc.CheckIn).length;
     
     const luongChoDuyet = this.db.LUONG
-      .filter((l) => l.TrangThai === 'Chờ duyệt')
+      .filter((l) => l.TrangThai === 'Chờ duyệt' && isPayrollMonthClosed(l.Thang, today))
       .reduce((sum, l) => sum + (l.ThucLanh || 0), 0);
       
     const daThanhToan = this.db.LUONG
@@ -1910,6 +1911,15 @@ class DatabaseService {
     return newNhanVien;
   }
 
+  /** Ngày làm việc cuối: tự lấy hôm nay khi chuyển sang "Nghỉ", tự xóa khi đi làm lại. */
+  private resolveNgayNghiViec(current: NhanVien, updates: Partial<NhanVien>): string | undefined {
+    if ((updates.TrangThai || current.TrangThai) !== 'Nghỉ') return undefined;
+    const requested = String(updates.NgayNghiViec || '');
+    if (requested && !/^\d{4}-\d{2}-\d{2}$/.test(requested)) throw new Error('Ngày nghỉ việc không hợp lệ.');
+    if (requested) return requested;
+    return current.TrangThai === 'Nghỉ' ? current.NgayNghiViec : this.getStudioToday();
+  }
+
   public updateNhanVien(id: string, updates: Partial<NhanVien>, adminUser: { HoTen: string; Email: string }): NhanVien {
     const matchingIndexes = this.db.NHANVIEN
       .map((nv, index) => nv.NhanVienID === id ? index : -1)
@@ -1968,6 +1978,7 @@ class DatabaseService {
       LuongCoBan: updates.LuongCoBan !== undefined ? Number(updates.LuongCoBan) : current.LuongCoBan,
       NgayVaoLam: updates.NgayVaoLam || current.NgayVaoLam,
       TrangThai: updates.TrangThai || current.TrangThai,
+      NgayNghiViec: this.resolveNgayNghiViec(current, updates),
       AnhNhanVien: updates.AnhNhanVien || current.AnhNhanVien,
       Quyen: updates.Quyen || current.Quyen,
       BiKhoa: updates.BiKhoa !== undefined ? updates.BiKhoa : current.BiKhoa,
@@ -2000,10 +2011,12 @@ class DatabaseService {
       this.db.LUONG.forEach((l) => {
         if (l.NhanVienID === id && l.TrangThai === 'Chờ duyệt') {
           l.LuongCoBan = updated.LuongCoBan;
-          this.applyAttendanceToLuong(l, updated);
+          if (thangKey(l.Thang) < PAYROLL_SYNC_FROM) this.recomputeLuong(l);
         }
       });
     }
+    // Đổi lương, ngày vào làm hoặc ngày nghỉ việc đều ảnh hưởng phiếu chưa duyệt.
+    this.recomputeStaffPayroll(id);
 
     this.refreshKPIs();
     this.save();
@@ -2278,21 +2291,14 @@ class DatabaseService {
     return this.getTamUngList({ nhanVienId, thang }).filter((item) => !item.TrangThai || item.TrangThai === 'Đã duyệt').reduce((sum, item) => sum + (Number(item.SoTien) || 0), 0);
   }
 
-  private syncTamUngToLuong(luong: Luong): void {
-    luong.TamUng = this.getTongTamUng(luong.NhanVienID, luong.Thang);
-    this.recalculateLuong(luong);
-  }
-
   public createTamUng(data: { NhanVienID: string; Ngay: string; SoTien: number; LyDo?: string; GhiChu?: string; TrangThai?: 'Chờ duyệt' | 'Đã duyệt' }, adminUser: { HoTen: string; Email: string }): TamUng {
     const nv = this.findNhanVienById(data.NhanVienID);
     if (!nv) throw new Error('Nhân viên không tồn tại');
     const amount = Number(data.SoTien);
     if (!Number.isFinite(amount) || amount <= 0) throw new Error('Số tiền tạm ứng phải lớn hơn 0.');
     if (!/^\d{4}-\d{2}-\d{2}$/.test(String(data.Ngay || ''))) throw new Error('Ngày tạm ứng không hợp lệ.');
-    const [yyyy, mm] = String(data.Ngay).split('-');
-    const thang = `${mm}/${yyyy}`;
-    const luong = this.db.LUONG.find((l) => l.NhanVienID === nv.NhanVienID && l.Thang === thang);
-    if (luong && luong.TrangThai !== 'Chờ duyệt') throw new Error('Bảng lương tháng này đã duyệt/đã thanh toán, không thể thêm tạm ứng.');
+    // Tháng của ngày ứng đã chốt lương thì trừ vào kỳ chưa chốt kế tiếp.
+    const thang = this.getOpenPayrollMonth(nv.NhanVienID, thangOfDate(data.Ngay));
     const item: TamUng = {
       TamUngID: `TU-${Date.now().toString(36).toUpperCase()}-${Math.floor(Math.random() * 1000)}`,
       NhanVienID: nv.NhanVienID,
@@ -2307,7 +2313,7 @@ class DatabaseService {
       TrangThai: data.TrangThai || 'Đã duyệt',
     };
     this.db.TAM_UNG.unshift(item);
-    if (luong && item.TrangThai === 'Đã duyệt') this.syncTamUngToLuong(luong);
+    if (item.TrangThai === 'Đã duyệt') this.recomputeStaffPayroll(nv.NhanVienID, thang);
     this.refreshKPIs();
     this.save();
     this.logAudit(adminUser.HoTen, adminUser.Email, item.TrangThai === 'Chờ duyệt' ? 'Gửi yêu cầu ứng lương' : 'Thêm tạm ứng lương', `${item.TrangThai === 'Chờ duyệt' ? 'Yêu cầu ứng' : 'Thêm tạm ứng'} ${item.SoTien.toLocaleString('vi-VN')} đ cho ${nv.HoTen} ngày ${item.Ngay}`);
@@ -2319,13 +2325,13 @@ class DatabaseService {
     const item = this.db.TAM_UNG.find((x) => x.TamUngID === id);
     if (!item) throw new Error('Không tìm thấy yêu cầu ứng lương.');
     if (item.TrangThai !== 'Chờ duyệt') throw new Error('Yêu cầu này đã được xử lý.');
-    const luong = this.db.LUONG.find((l) => l.NhanVienID === item.NhanVienID && l.Thang === item.Thang);
-    if (approve && luong && luong.TrangThai !== 'Chờ duyệt') throw new Error('Bảng lương tháng này đã duyệt hoặc thanh toán; không thể thêm khoản ứng vào kỳ đã khóa.');
+    // Kỳ lương đã chốt trong lúc yêu cầu chờ duyệt: trừ vào kỳ chưa chốt kế tiếp.
+    if (approve) item.Thang = this.getOpenPayrollMonth(item.NhanVienID, item.Thang || thangOfDate(item.Ngay));
     item.TrangThai = approve ? 'Đã duyệt' : 'Từ chối';
     item.NgayDuyet = new Date().toISOString();
     item.NguoiDuyet = adminUser.HoTen;
     item.LyDoTuChoi = approve ? '' : String(lyDoTuChoi || '').trim();
-    if (approve && luong) this.syncTamUngToLuong(luong);
+    if (approve) this.recomputeStaffPayroll(item.NhanVienID, item.Thang);
     this.refreshKPIs(); this.save();
     this.logAudit(adminUser.HoTen, adminUser.Email, approve ? 'Duyệt ứng lương' : 'Từ chối ứng lương', `${approve ? 'Duyệt' : 'Từ chối'} yêu cầu ứng ${item.SoTien.toLocaleString('vi-VN')} đ của ${item.HoTen}`);
     this.addNotification(approve ? 'Yêu cầu ứng lương đã duyệt' : 'Yêu cầu ứng lương bị từ chối', approve ? `Yêu cầu ứng ${item.SoTien.toLocaleString('vi-VN')} đ đã được duyệt và sẽ khấu trừ vào bảng lương tháng ${item.Thang}.` : `Yêu cầu ứng ${item.SoTien.toLocaleString('vi-VN')} đ bị từ chối. ${item.LyDoTuChoi || ''}`, approve ? 'success' : 'warning', item.NhanVienID);
@@ -2337,9 +2343,9 @@ class DatabaseService {
     if (index === -1) throw new Error('Không tìm thấy khoản tạm ứng.');
     const item = this.db.TAM_UNG[index];
     const luong = this.db.LUONG.find((l) => l.NhanVienID === item.NhanVienID && l.Thang === item.Thang);
-    if (luong && luong.TrangThai !== 'Chờ duyệt') throw new Error('Bảng lương tháng này đã duyệt/đã thanh toán, không thể xóa tạm ứng.');
+    if (luong && luong.TrangThai !== 'Chờ duyệt') throw new Error('Bảng lương tháng này đã duyệt/đã thanh toán, không thể xóa tạm ứng. Nếu phiếu mới duyệt, hãy mở lại phiếu lương trước.');
     this.db.TAM_UNG.splice(index, 1);
-    if (luong) this.syncTamUngToLuong(luong);
+    this.recomputeStaffPayroll(item.NhanVienID, item.Thang);
     this.refreshKPIs();
     this.save();
     this.logAudit(adminUser.HoTen, adminUser.Email, 'Xóa tạm ứng lương', `Xóa tạm ứng ${item.SoTien.toLocaleString('vi-VN')} đ của ${item.HoTen} ngày ${item.Ngay}`);
@@ -2347,44 +2353,6 @@ class DatabaseService {
   }
 
   // LUONG methods & Anti-duplicate check
-  /** Keep pending payroll commission exactly equal to the approved commission ledger for that employee/month. */
-  public syncHoaHongToLuong(nhanVienId: string, thang: string): Luong | undefined {
-    const luong = this.db.LUONG.find((item) => item.NhanVienID === nhanVienId && item.Thang === thang);
-    if (!luong || luong.TrangThai !== 'Chờ duyệt') return luong;
-    const [month, year] = thang.split('/');
-    const prefix = `${year}-${String(month).padStart(2, '0')}`;
-    const approved = this.db.HOAHONG.filter((item) =>
-      item.NhanVienID === nhanVienId && item.Ngay.startsWith(prefix) && item.TrangThai === 'Đã duyệt'
-    );
-    luong.HoaHong = approved.reduce((sum, item) => sum + (Number(item.SoTienHoaHong) || 0), 0);
-    const approvedIds = new Set(approved.map((item) => item.HoaHongID));
-    this.db.HOAHONG.forEach((item) => {
-      if (item.NhanVienID === nhanVienId && item.Ngay.startsWith(prefix)) {
-        if (approvedIds.has(item.HoaHongID)) {
-          if (item.LuongID !== luong.LuongID) {
-            item.LuongID = luong.LuongID;
-            this.hoaHongDirtyIds.add(item.HoaHongID);
-          }
-        } else if (item.LuongID === luong.LuongID) {
-          delete item.LuongID;
-          this.hoaHongDirtyIds.add(item.HoaHongID);
-        }
-      }
-    });
-    this.recalculateLuong(luong);
-    return luong;
-  }
-
-  public reconcilePendingPayrollCommissions(luongId: string): Luong {
-    const luong = this.findLuongById(luongId);
-    if (!luong) throw new Error('Không tìm thấy bảng lương.');
-    if (luong.TrangThai !== 'Chờ duyệt') throw new Error('Chỉ được đồng bộ hoa hồng khi bảng lương đang chờ duyệt.');
-    this.syncHoaHongToLuong(luong.NhanVienID, luong.Thang);
-    this.refreshKPIs();
-    this.save();
-    return luong;
-  }
-
   /** Approved leave requests (module NGHI_PHEP) of one employee. */
   private getApprovedLeaves(nhanVienId: string): ApprovedLeave[] {
     return this.db.QUAN_LY
@@ -2410,6 +2378,7 @@ class DatabaseService {
       thang: luong.Thang,
       luongCoBan: Number(luong.LuongCoBan ?? staff?.LuongCoBan ?? 0),
       ngayVaoLam: staff?.NgayVaoLam,
+      ngayNghiViec: this.getLastWorkingDay(staff),
       chamCong: this.db.CHAMCONG.filter((cc) => cc.NhanVienID === luong.NhanVienID),
       approvedLeaves: this.getApprovedLeaves(luong.NhanVienID),
       today: this.getStudioToday(),
@@ -2438,18 +2407,6 @@ class DatabaseService {
     return luong;
   }
 
-  /** Admin: đối chiếu lại chấm công cho 1 phiếu lương đang chờ duyệt. */
-  public refreshLuongAttendance(luongId: string, adminUser: { HoTen: string; Email: string }): Luong {
-    const luong = this.findLuongById(luongId);
-    if (!luong) throw new Error('Không tìm thấy bảng lương.');
-    if (luong.TrangThai !== 'Chờ duyệt') throw new Error('Chỉ đối chiếu lại chấm công cho bảng lương đang chờ duyệt.');
-    this.applyAttendanceToLuong(luong);
-    this.refreshKPIs();
-    this.save();
-    this.logAudit(adminUser.HoTen, adminUser.Email, 'Đối chiếu chấm công vào lương', `${luong.LuongID}: ${luong.DienGiaiChamCong}`);
-    return luong;
-  }
-
   public recalculateLuong(luong: Luong): void {
     const tong =
       (luong.LuongCoBan || 0) +
@@ -2458,8 +2415,11 @@ class DatabaseService {
       (luong.HoaHong || 0) -
       (luong.Phat || 0) -
       (luong.KhauTruChamCong || 0) -
-      (luong.TamUng || 0);
+      (luong.TamUng || 0) -
+      (luong.NoKyTruoc || 0);
     luong.TongLuong = Math.max(0, tong);
+    // Phần trừ vượt quá lương được ghi nợ sang kỳ sau, không bị mất.
+    luong.NoChuyenSau = Math.max(0, -tong);
     luong.ThucLanh = luong.TongLuong;
   }
 
@@ -2474,18 +2434,207 @@ class DatabaseService {
     if (filter?.trangThai) {
       result = result.filter((l) => l.TrangThai === filter.trangThai);
     }
-    return result.sort((a, b) => b.Thang.localeCompare(a.Thang) || a.NhanVienID.localeCompare(b.NhanVienID));
+    return result.sort((a, b) => thangKey(b.Thang).localeCompare(thangKey(a.Thang)) || a.NhanVienID.localeCompare(b.NhanVienID));
   }
 
   public findLuongById(id: string): Luong | undefined {
     return this.db.LUONG.find((l) => l.LuongID === id);
   }
 
+  // ===== BẢNG LƯƠNG TỰ TÍNH =====
+  // Phiếu "Chờ duyệt" luôn được tính lại từ sổ gốc (chấm công, hoa hồng, tạm ứng).
+  // Phiếu "Đã duyệt" / "Đã thanh toán" bị khóa và không bao giờ bị tính lại.
+
+  private isLuongLocked(luong?: Luong): boolean {
+    return !!luong && luong.TrangThai !== 'Chờ duyệt';
+  }
+
+  private findLuong(nhanVienId: string, thang: string): Luong | undefined {
+    return this.db.LUONG.find((l) => l.NhanVienID === nhanVienId && l.Thang === thang);
+  }
+
+  /** Kỳ lương đầu tiên chưa khóa của nhân viên, tính từ `thang` trở đi. */
+  private getOpenPayrollMonth(nhanVienId: string, thang: string): string {
+    let month = thang;
+    while (this.isLuongLocked(this.findLuong(nhanVienId, month))) month = nextThang(month);
+    return month;
+  }
+
   /**
-   * Tạo bảng lương tháng cho toàn bộ nhân viên TrangThai = 'Đang Làm'
-   * CRITICAL: CHỐNG TRÙNG LƯƠNG!
-   * Không được tạo 2 bản ghi cùng NhanVienID + cùng Thang.
-   * Trả về { createdCount, skippedCount, createdItems, skippedItems }
+   * Khoản hoa hồng / tiền show được tính vào kỳ lương nào (null = không tính).
+   * Khoản được duyệt sau khi phiếu của tháng đó đã khóa sẽ sang kỳ chưa khóa kế tiếp.
+   */
+  private getCommissionPayrollMonth(hh: HoaHong): string | null {
+    const linked = hh.LuongID ? this.findLuongById(hh.LuongID) : undefined;
+    if (linked && linked.NhanVienID === hh.NhanVienID && this.isLuongLocked(linked)) return linked.Thang;
+    if (hh.TrangThai !== 'Đã duyệt' || hh.TrangThaiThanhToan === 'Đã thanh toán') return null;
+    const ownMonth = thangOfDate(hh.Ngay);
+    if (!ownMonth) return null;
+    if (!this.isLuongLocked(this.findLuong(hh.NhanVienID, ownMonth))) return ownMonth;
+    // Khoản duyệt trước khi có quy tắc này có thể đã được trả tay, nên không tự cộng lại.
+    if (String(hh.NgayDuyet || '') < PAYROLL_CARRY_FROM) return ownMonth;
+    return this.getOpenPayrollMonth(hh.NhanVienID, ownMonth);
+  }
+
+  /** Chặn sửa / xóa khoản đã nằm trong phiếu lương đã khóa. */
+  private assertCommissionNotLocked(hh: HoaHong): void {
+    const linked = hh.LuongID ? this.findLuongById(hh.LuongID) : undefined;
+    if (linked && linked.NhanVienID === hh.NhanVienID && this.isLuongLocked(linked)) {
+      throw new Error(
+        linked.TrangThai === 'Đã duyệt'
+          ? `Khoản này đã nằm trong phiếu lương ${linked.Thang} đã duyệt. Hãy bấm "Mở lại" phiếu lương trước khi sửa.`
+          : `Khoản này đã được trả trong phiếu lương ${linked.Thang}, không thể thay đổi.`
+      );
+    }
+  }
+
+  private syncCommissionsToLuong(luong: Luong): void {
+    const own = this.db.HOAHONG.filter((hh) => hh.NhanVienID === luong.NhanVienID);
+    let total = 0;
+    let carried = 0;
+    let alreadyPaid = 0;
+    for (const hh of own) {
+      const amount = Number(hh.SoTienHoaHong) || 0;
+      const isOwnMonth = thangOfDate(hh.Ngay) === luong.Thang;
+      if (this.getCommissionPayrollMonth(hh) === luong.Thang) {
+        total += amount;
+        if (!isOwnMonth) carried += amount;
+        if (hh.LuongID !== luong.LuongID) {
+          hh.LuongID = luong.LuongID;
+          this.hoaHongDirtyIds.add(hh.HoaHongID);
+        }
+        continue;
+      }
+      if (isOwnMonth && hh.TrangThai === 'Đã duyệt' && hh.TrangThaiThanhToan === 'Đã thanh toán') alreadyPaid += amount;
+      if (hh.LuongID === luong.LuongID) {
+        delete hh.LuongID;
+        this.hoaHongDirtyIds.add(hh.HoaHongID);
+      }
+    }
+    luong.HoaHong = total;
+    luong.HoaHongKyTruoc = carried;
+    luong.HoaHongDaTra = alreadyPaid;
+  }
+
+  /** Phần tạm ứng / khấu trừ vượt quá lương của kỳ liền trước, chuyển sang kỳ này. */
+  private getNoKyTruoc(nhanVienId: string, thang: string): number {
+    const key = thangKey(thang);
+    const previous = this.db.LUONG
+      .filter((l) => l.NhanVienID === nhanVienId && thangKey(l.Thang) < key && thangKey(l.Thang) >= PAYROLL_SYNC_FROM)
+      .sort((a, b) => thangKey(b.Thang).localeCompare(thangKey(a.Thang)))[0];
+    return Number(previous?.NoChuyenSau) || 0;
+  }
+
+  /** Tính lại 1 phiếu chờ duyệt từ sổ gốc. Trả về true nếu số liệu thay đổi. */
+  private recomputeLuong(luong: Luong): boolean {
+    if (this.isLuongLocked(luong)) return false;
+    const { DongBoChamCongLuc: lastSync, ...before } = luong;
+    const snapshot = JSON.stringify(before);
+    this.applyAttendanceToLuong(luong);
+    this.syncCommissionsToLuong(luong);
+    luong.TamUng = this.getTongTamUng(luong.NhanVienID, luong.Thang);
+    luong.NoKyTruoc = this.getNoKyTruoc(luong.NhanVienID, luong.Thang);
+    this.recalculateLuong(luong);
+    const { DongBoChamCongLuc: _sync, ...after } = luong;
+    if (sameJson(snapshot, after)) {
+      // Không đổi gì: giữ mốc đồng bộ cũ để không ghi Firestore vô ích.
+      if (lastSync === undefined) delete luong.DongBoChamCongLuc;
+      else luong.DongBoChamCongLuc = lastSync;
+      return false;
+    }
+    return true;
+  }
+
+  /** Tính lại mọi phiếu chờ duyệt của 1 nhân viên, theo thứ tự tháng để nợ chuyển kỳ đúng. */
+  private recomputeStaffPayroll(nhanVienId: string, ...extraMonths: string[]): boolean {
+    let changed = false;
+    this.db.LUONG
+      .filter((l) => l.NhanVienID === nhanVienId && l.TrangThai === 'Chờ duyệt' &&
+        (thangKey(l.Thang) >= PAYROLL_SYNC_FROM || extraMonths.includes(l.Thang)))
+      .sort((a, b) => thangKey(a.Thang).localeCompare(thangKey(b.Thang)))
+      .forEach((l) => { if (this.recomputeLuong(l)) changed = true; });
+    return changed;
+  }
+
+  /** Ngày làm việc cuối cùng của nhân viên đã nghỉ việc (undefined = còn làm). */
+  private getLastWorkingDay(nv?: NhanVien): string | undefined {
+    if (!nv || nv.TrangThai !== 'Nghỉ') return undefined;
+    if (nv.NgayNghiViec) return nv.NgayNghiViec;
+    // Hồ sơ cũ chưa có ngày nghỉ việc: lấy ngày chấm công cuối cùng.
+    return this.db.CHAMCONG.reduce(
+      (last, cc) => cc.NhanVienID === nv.NhanVienID && cc.CheckIn && cc.Ngay > last ? cc.Ngay : last,
+      '1900-01-01'
+    );
+  }
+
+  /** Nhân viên có phát sinh lương trong tháng hay không. */
+  private needsLuong(nv: NhanVien, thang: string): boolean {
+    const monthKey = thangKey(thang);
+    if (nv.NgayVaoLam && nv.NgayVaoLam.slice(0, 7) > monthKey) return false;
+    const hasIncome =
+      this.db.HOAHONG.some((hh) => hh.NhanVienID === nv.NhanVienID && this.getCommissionPayrollMonth(hh) === thang) ||
+      this.getTongTamUng(nv.NhanVienID, thang) > 0 ||
+      this.getNoKyTruoc(nv.NhanVienID, thang) > 0;
+    if (hasIncome) return true;
+    if (!(Number(nv.LuongCoBan) > 0)) return false;
+    if (nv.TrangThai === 'Đang Làm') return true;
+    const lastDay = this.getLastWorkingDay(nv);
+    if (lastDay) return lastDay.slice(0, 7) >= monthKey;
+    return this.db.CHAMCONG.some((cc) => cc.NhanVienID === nv.NhanVienID && cc.CheckIn && cc.Ngay.startsWith(monthKey));
+  }
+
+  private createLuong(nv: NhanVien, thang: string): Luong {
+    const luong: Luong = {
+      LuongID: `L-${thang.replace('/', '')}-${nv.NhanVienID}`,
+      NhanVienID: nv.NhanVienID,
+      HoTen: nv.HoTen,
+      Thang: thang,
+      LuongCoBan: Number(nv.LuongCoBan) || 0,
+      SoNgayCong: 0,
+      SoGioLam: 0,
+      PhuCap: 0,
+      Thuong: 0,
+      HoaHong: 0,
+      Phat: 0,
+      KhauTruChamCong: 0,
+      TamUng: 0,
+      TongLuong: 0,
+      ThucLanh: 0,
+      TrangThai: 'Chờ duyệt',
+      NgayTao: new Date().toISOString(),
+      GhiChu: '',
+    };
+    this.db.LUONG.push(luong);
+    this.recomputeLuong(luong);
+    return luong;
+  }
+
+  /**
+   * Giữ bảng lương luôn đúng với sổ gốc: tạo phiếu còn thiếu cho tháng trước và tháng này,
+   * tính lại phiếu chờ duyệt. Chỉ ghi dữ liệu khi có thay đổi. Trả về true nếu có thay đổi.
+   */
+  public syncPayroll(): boolean {
+    const thisMonth = thangOfDate(this.getStudioToday());
+    const months = [previousThang(thisMonth), thisMonth].filter((m) => thangKey(m) >= PAYROLL_AUTO_FROM);
+    let changed = false;
+    for (const nv of this.db.NHANVIEN) {
+      if (this.recomputeStaffPayroll(nv.NhanVienID)) changed = true;
+      for (const thang of months) {
+        if (this.findLuong(nv.NhanVienID, thang) || !this.needsLuong(nv, thang)) continue;
+        this.createLuong(nv, thang);
+        changed = true;
+      }
+    }
+    if (changed) {
+      this.refreshKPIs();
+      this.save();
+    }
+    return changed;
+  }
+
+  /**
+   * Admin chủ động tính lại 1 tháng (nút trong Setting). Không tạo trùng phiếu,
+   * không đụng tới phiếu đã duyệt / đã thanh toán.
    */
   public taoBangLuongThang(
     thang: string, // MM/YYYY
@@ -2498,99 +2647,43 @@ class DatabaseService {
     skippedItems: string[];
     updatedItems: string[];
   } {
-    const activeStaff = this.db.NHANVIEN.filter((nv) => nv.TrangThai === 'Đang Làm');
-    let createdCount = 0;
-    let skippedCount = 0;
+    parseThang(thang);
     const createdItems: string[] = [];
     const skippedItems: string[] = [];
-
-    // Validate MM/YYYY and build YYYY-MM prefix for commissions.
-    const [m, y] = thang.split('/');
-    const monthPrefix = `${y}-${m.padStart(2, '0')}`;
-    let updatedCount = 0;
     const updatedItems: string[] = [];
-
-    for (const nv of activeStaff) {
-      // CHỐNG TRÙNG: đã có bảng lương nhân viên trong tháng → không tạo mới.
-      // Nếu bảng lương còn "Chờ duyệt" thì đối chiếu lại chấm công cho đúng số liệu mới nhất.
-      const existing = this.db.LUONG.find(
-        (l) => l.NhanVienID === nv.NhanVienID && l.Thang === thang
-      );
-
-      if (existing) {
-        if (existing.TrangThai === 'Chờ duyệt') {
-          this.applyAttendanceToLuong(existing, nv);
-          updatedCount++;
-          updatedItems.push(`${nv.HoTen} (${nv.NhanVienID})`);
-        } else {
-          skippedCount++;
-          skippedItems.push(`${nv.HoTen} (${nv.NhanVienID})`);
-        }
-        continue;
+    for (const nv of this.db.NHANVIEN) {
+      const label = `${nv.HoTen} (${nv.NhanVienID})`;
+      const existing = this.findLuong(nv.NhanVienID, thang);
+      if (this.isLuongLocked(existing)) {
+        skippedItems.push(label);
+      } else if (existing) {
+        this.recomputeStaffPayroll(nv.NhanVienID, thang);
+        updatedItems.push(label);
+      } else if (this.needsLuong(nv, thang)) {
+        this.createLuong(nv, thang);
+        this.recomputeStaffPayroll(nv.NhanVienID);
+        createdItems.push(label);
       }
-
-      // Sum approved commissions for this month
-      const approvedCommissions = this.db.HOAHONG.filter(
-        (hh) =>
-          hh.NhanVienID === nv.NhanVienID &&
-          hh.Ngay.startsWith(monthPrefix) &&
-          hh.TrangThai === 'Đã duyệt'
-      );
-      const tongHoaHong = approvedCommissions.reduce((sum, hh) => sum + (hh.SoTienHoaHong || 0), 0);
-
-      const luongId = `L-${thang.replace('/', '')}-${nv.NhanVienID}`;
-      const newLuong: Luong = {
-        LuongID: luongId,
-        NhanVienID: nv.NhanVienID,
-        HoTen: nv.HoTen,
-        Thang: thang,
-        LuongCoBan: nv.LuongCoBan,
-        SoNgayCong: 0,
-        SoGioLam: 0,
-        PhuCap: 0,
-        Thuong: 0,
-        HoaHong: tongHoaHong,
-        Phat: 0,
-        KhauTruChamCong: 0,
-        TamUng: this.getTongTamUng(nv.NhanVienID, thang),
-        TongLuong: 0,
-        ThucLanh: 0,
-        TrangThai: 'Chờ duyệt',
-        NgayTao: new Date().toISOString(),
-        GhiChu: `Bảng lương ${thang} tạo tự động, lương cơ bản trừ theo chấm công thực tế.`,
-      };
-
-      this.applyAttendanceToLuong(newLuong, nv);
-      this.db.LUONG.push(newLuong);
-
-      // Link approved commissions to this new LuongID
-      approvedCommissions.forEach((hh) => {
-        hh.LuongID = luongId;
-      });
-
-      createdCount++;
-      createdItems.push(`${nv.HoTen} (${nv.NhanVienID})`);
     }
-
     this.refreshKPIs();
     this.save();
-
     this.logAudit(
       adminUser.HoTen,
       adminUser.Email,
-      'Tạo bảng lương tháng',
-      `Tạo bảng lương tháng ${thang}: Đã tạo ${createdCount}, đối chiếu lại chấm công ${updatedCount} phiếu chờ duyệt, bỏ qua ${skippedCount} phiếu đã duyệt/thanh toán`
+      'Tính bảng lương tháng',
+      `Bảng lương ${thang}: tạo ${createdItems.length}, tính lại ${updatedItems.length} phiếu chờ duyệt, giữ nguyên ${skippedItems.length} phiếu đã duyệt/thanh toán`
     );
-
-    this.addNotification(
-      `Bảng lương tháng ${thang} đã được tạo`,
-      `Đã khởi tạo bảng lương cho ${createdCount} nhân viên. ${skippedCount > 0 ? `Đã bỏ qua ${skippedCount} nhân viên đã có bảng lương.` : ''}`,
-      'info'
-    );
-
-    return { createdCount, skippedCount, updatedCount, createdItems, skippedItems, updatedItems };
+    return {
+      createdCount: createdItems.length,
+      skippedCount: skippedItems.length,
+      updatedCount: updatedItems.length,
+      createdItems,
+      skippedItems,
+      updatedItems,
+    };
   }
 
+  /** Chỉ xóa phiếu chờ duyệt của các tháng cũ; từ 12/2026 phiếu được tự tính nên không cần xóa. */
   public deleteLuong(luongId: string, adminUser: { HoTen: string; Email: string }): { message: string } {
     const index = this.db.LUONG.findIndex((item) => item.LuongID === luongId);
     if (index < 0) throw new Error('Không tìm thấy bảng lương.');
@@ -2598,13 +2691,27 @@ class DatabaseService {
     if (luong.TrangThai !== 'Chờ duyệt') {
       throw new Error('Chỉ được xóa bảng lương đang Chờ duyệt. Bảng lương đã duyệt hoặc đã thanh toán được giữ để bảo toàn lịch sử.');
     }
+    if (thangKey(luong.Thang) >= PAYROLL_AUTO_FROM) {
+      throw new Error('Phiếu lương từ tháng 12/2026 được app tự tính nên không cần xóa.');
+    }
     this.db.LUONG.splice(index, 1);
+    this.db.HOAHONG.forEach((hh) => {
+      if (hh.LuongID === luongId) {
+        delete hh.LuongID;
+        this.hoaHongDirtyIds.add(hh.HoaHongID);
+      }
+    });
+    this.recomputeStaffPayroll(luong.NhanVienID);
     this.refreshKPIs();
     this.save();
     this.logAudit(adminUser.HoTen, adminUser.Email, 'Xóa bảng lương', `Xóa bảng lương ${luong.LuongID} của ${luong.HoTen}, kỳ ${luong.Thang}`);
     return { message: 'Đã xóa bảng lương đang chờ duyệt.' };
   }
 
+  /**
+   * Admin chỉ nhập tay lương cơ bản của kỳ, phụ cấp, thưởng, phạt và ghi chú.
+   * Chấm công, hoa hồng và tạm ứng luôn lấy từ sổ gốc.
+   */
   public updateLuongDetail(
     luongId: string,
     updates: Partial<Luong>,
@@ -2612,80 +2719,34 @@ class DatabaseService {
   ): Luong {
     const luong = this.findLuongById(luongId);
     if (!luong) throw new Error('Không tìm thấy bảng lương');
-    if (luong.TrangThai === 'Đã thanh toán') {
-      throw new Error('Bảng lương đã thanh toán, không thể chỉnh sửa');
-    }
+    if (luong.TrangThai === 'Đã thanh toán') throw new Error('Bảng lương đã thanh toán, không thể chỉnh sửa');
+    if (luong.TrangThai === 'Đã duyệt') throw new Error('Phiếu lương đã duyệt nên đang khóa. Bấm "Mở lại" trước khi sửa.');
 
-    if (updates.LuongCoBan !== undefined) luong.LuongCoBan = Number(updates.LuongCoBan);
-    if (updates.SoNgayCong !== undefined) luong.SoNgayCong = Number(updates.SoNgayCong);
-    if (updates.SoGioLam !== undefined) luong.SoGioLam = Number(updates.SoGioLam);
-    if (updates.PhuCap !== undefined) luong.PhuCap = Number(updates.PhuCap);
-    if (updates.Thuong !== undefined) luong.Thuong = Number(updates.Thuong);
-    if (updates.HoaHong !== undefined) luong.HoaHong = Number(updates.HoaHong);
-    if (updates.Phat !== undefined) luong.Phat = Number(updates.Phat);
+    const money = (value: unknown, label: string) => {
+      const amount = Number(value);
+      if (!Number.isFinite(amount) || amount < 0) throw new Error(`${label} không hợp lệ.`);
+      return Math.round(amount);
+    };
+    const next = {
+      LuongCoBan: updates.LuongCoBan !== undefined ? money(updates.LuongCoBan, 'Lương cơ bản') : luong.LuongCoBan,
+      PhuCap: updates.PhuCap !== undefined ? money(updates.PhuCap, 'Phụ cấp') : luong.PhuCap,
+      Thuong: updates.Thuong !== undefined ? money(updates.Thuong, 'Thưởng') : luong.Thuong,
+      Phat: updates.Phat !== undefined ? money(updates.Phat, 'Phạt') : luong.Phat,
+    };
+    // Phiếu cũ gộp khấu trừ chấm công vào "Phạt": tách ra trước để không xóa nhầm số admin vừa nhập.
+    if (luong.KhauTruChamCong === undefined) luong.KhauTruChamCong = 0;
+    Object.assign(luong, next);
+    if (updates.GhiChu !== undefined) luong.GhiChu = String(updates.GhiChu);
 
-    // When an admin edits the "Tạm ứng trong kỳ" field, reconcile the underlying
-    // approved advance ledger too; otherwise syncTamUngToLuong would restore the old amount.
-    if (updates.TamUng !== undefined) {
-      const target = Number(updates.TamUng);
-      if (!Number.isFinite(target) || target < 0) throw new Error('Số tiền tạm ứng không hợp lệ.');
-      const approvedItems = this.db.TAM_UNG
-        .filter((item) => item.NhanVienID === luong.NhanVienID && item.Thang === luong.Thang && (!item.TrangThai || item.TrangThai === 'Đã duyệt'))
-        .sort((a, b) => b.Ngay.localeCompare(a.Ngay) || b.TaoLuc.localeCompare(a.TaoLuc));
-      const currentTotal = approvedItems.reduce((sum, item) => sum + (Number(item.SoTien) || 0), 0);
-      const roundedTarget = Math.round(target);
-
-      if (roundedTarget < currentTotal) {
-        let amountToRemove = currentTotal - roundedTarget;
-        for (const item of approvedItems) {
-          if (amountToRemove <= 0) break;
-          const itemAmount = Math.max(0, Number(item.SoTien) || 0);
-          const reduction = Math.min(itemAmount, amountToRemove);
-          item.SoTien = itemAmount - reduction;
-          amountToRemove -= reduction;
-          if (item.SoTien <= 0) {
-            const index = this.db.TAM_UNG.findIndex((entry) => entry.TamUngID === item.TamUngID);
-            if (index >= 0) this.db.TAM_UNG.splice(index, 1);
-          }
-        }
-      } else if (roundedTarget > currentTotal) {
-        const delta = roundedTarget - currentTotal;
-        const nv = this.findNhanVienById(luong.NhanVienID);
-        if (!nv) throw new Error('Không tìm thấy nhân viên để điều chỉnh tạm ứng.');
-        const [month, year] = luong.Thang.split('/');
-        const today = new Date();
-        const date = `${year}-${month}-01`;
-        this.db.TAM_UNG.unshift({
-          TamUngID: `TU-ADJ-${Date.now().toString(36).toUpperCase()}-${Math.floor(Math.random() * 1000)}`,
-          NhanVienID: luong.NhanVienID,
-          HoTen: luong.HoTen,
-          Ngay: date,
-          Thang: luong.Thang,
-          SoTien: delta,
-          LyDo: 'Điều chỉnh tạm ứng từ bảng lương',
-          GhiChu: 'Khoản điều chỉnh phát sinh khi quản trị viên sửa bảng lương.',
-          TaoLuc: new Date().toISOString(),
-          TaoBoi: adminUser.HoTen,
-          TrangThai: 'Đã duyệt',
-        });
-      }
-    }
-    if (updates.GhiChu !== undefined) luong.GhiChu = updates.GhiChu;
-    // Ngày công và khấu trừ chấm công luôn lấy từ dữ liệu chấm công, không nhập tay,
-    // để bảng lương không thể lệch khỏi chấm công.
-    if (luong.TrangThai === 'Chờ duyệt') this.applyAttendanceToLuong(luong);
-
-    this.syncTamUngToLuong(luong);
+    this.recomputeStaffPayroll(luong.NhanVienID, luong.Thang);
     this.refreshKPIs();
     this.save();
-
     this.logAudit(
       adminUser.HoTen,
       adminUser.Email,
       'Chỉnh sửa bảng lương',
       `Sửa bảng lương ${luong.LuongID} của ${luong.HoTen}: Thực lãnh mới = ${luong.ThucLanh.toLocaleString('vi-VN')} đ`
     );
-
     return luong;
   }
 
@@ -2698,13 +2759,20 @@ class DatabaseService {
     if (!isPayrollMonthClosed(luong.Thang, this.getStudioToday())) {
       throw new Error(`Tháng ${luong.Thang} chưa kết thúc nên chưa đủ dữ liệu chấm công. Chỉ duyệt lương sau ngày cuối tháng.`);
     }
-    // Luôn đối chiếu chấm công mới nhất ngay trước khi chốt lương.
-    this.applyAttendanceToLuong(luong);
+    // Nợ tạm ứng chuyển từ kỳ trước chỉ chắc chắn khi kỳ trước đã chốt.
+    const earlier = this.db.LUONG.find((l) =>
+      l.NhanVienID === luong.NhanVienID && l.TrangThai === 'Chờ duyệt' &&
+      thangKey(l.Thang) < thangKey(luong.Thang) && thangKey(l.Thang) >= PAYROLL_SYNC_FROM
+    );
+    if (earlier) throw new Error(`Hãy duyệt lương tháng ${earlier.Thang} của ${luong.HoTen} trước.`);
+    // Luôn tính lại theo sổ gốc mới nhất ngay trước khi chốt lương.
+    this.recomputeLuong(luong);
 
     luong.TrangThai = 'Đã duyệt';
     luong.NgayDuyet = new Date().toISOString();
     luong.NguoiDuyet = adminUser.HoTen;
 
+    this.recomputeStaffPayroll(luong.NhanVienID);
     this.refreshKPIs();
     this.save();
 
@@ -2723,6 +2791,53 @@ class DatabaseService {
     );
 
     return luong;
+  }
+
+  /** Mở khóa phiếu đã duyệt nhưng chưa trả tiền để sửa lại. */
+  public moLaiLuong(luongId: string, adminUser: { HoTen: string; Email: string }): Luong {
+    const luong = this.findLuongById(luongId);
+    if (!luong) throw new Error('Không tìm thấy bảng lương');
+    if (luong.TrangThai !== 'Đã duyệt') throw new Error('Chỉ mở lại được phiếu lương đã duyệt và chưa thanh toán.');
+    const later = this.db.LUONG.find((l) =>
+      l.NhanVienID === luong.NhanVienID && this.isLuongLocked(l) && thangKey(l.Thang) > thangKey(luong.Thang)
+    );
+    if (later) throw new Error(`Lương tháng ${later.Thang} của ${luong.HoTen} đã chốt, không thể mở lại tháng ${luong.Thang}.`);
+
+    luong.TrangThai = 'Chờ duyệt';
+    delete luong.NgayDuyet;
+    delete luong.NguoiDuyet;
+    this.recomputeStaffPayroll(luong.NhanVienID, luong.Thang);
+    this.refreshKPIs();
+    this.save();
+    this.logAudit(adminUser.HoTen, adminUser.Email, 'Mở lại phiếu lương', `Mở lại phiếu lương ${luong.LuongID} của ${luong.HoTen}`);
+    this.addNotification(
+      `Lương tháng ${luong.Thang} đang được kiểm tra lại`,
+      'Quản trị viên đã mở lại phiếu lương của bạn. Bạn sẽ nhận thông báo khi phiếu được duyệt lại.',
+      'info',
+      luong.NhanVienID
+    );
+    return luong;
+  }
+
+  /** Duyệt hoặc xác nhận đã trả cho cả tháng; người bị lỗi được báo lại, những người khác vẫn xong. */
+  public xuLyLuongCaThang(
+    thang: string,
+    action: 'duyet' | 'thanh-toan',
+    adminUser: { HoTen: string; Email: string }
+  ): { luong: Luong[]; errors: string[] } {
+    parseThang(thang);
+    const from = action === 'duyet' ? 'Chờ duyệt' : 'Đã duyệt';
+    const luong: Luong[] = [];
+    const errors: string[] = [];
+    for (const item of this.db.LUONG.filter((l) => l.Thang === thang && l.TrangThai === from)) {
+      try {
+        luong.push(action === 'duyet' ? this.duyetLuong(item.LuongID, adminUser) : this.thanhToanLuong(item.LuongID, adminUser));
+      } catch (err: any) {
+        errors.push(`${item.HoTen}: ${err.message}`);
+      }
+    }
+    if (luong.length === 0 && errors.length > 0) throw new Error(errors.join('\n'));
+    return { luong, errors };
   }
 
   public thanhToanLuong(luongId: string, adminUser: { HoTen: string; Email: string }): Luong {
@@ -2853,17 +2968,18 @@ class DatabaseService {
 
   public updateHoaHong(
     hoaHongId: string,
-    data: { NhanVienID: string; Ngay: string; NoiDung: string; ChiNhanh?: 'HP_DONG_XOAI' | 'HP_BINH_LONG'; LoaiKhoan?: 'Tiền Show' | 'Hoa Hồng'; DoanhThu?: number; TyLeHoaHong?: number; SoTienHoaHong?: number; GhiChu?: string },
+    data: { NhanVienID: string; Ngay: string; NoiDung: string; ChiNhanh?: 'HP_DONG_XOAI' | 'HP_BINH_LONG'; LoaiKhoan?: 'Tiền Show' | 'Hoa Hồng'; DoanhThu?: number; TyLeHoaHong?: number; SoTienHoaHong?: number; GhiChu?: string; TrangThaiThanhToan?: 'Đã thanh toán' | 'Chưa thanh toán'; PhuongThucThanhToan?: 'Chuyển khoản' | 'Tiền mặt' | '' },
     adminUser: { HoTen: string; Email: string }
   ): HoaHong {
     const hh = this.db.HOAHONG.find((item) => item.HoaHongID === hoaHongId);
     if (!hh) throw new Error('Không tìm thấy phiếu hoa hồng.');
+    this.assertCommissionNotLocked(hh);
     const staff = this.findNhanVienById(data.NhanVienID);
     if (!staff) throw new Error('Nhân viên không tồn tại.');
     if (!data.Ngay || !/^\d{4}-\d{2}-\d{2}$/.test(data.Ngay)) throw new Error('Ngày không hợp lệ.');
     if (!data.NoiDung?.trim()) throw new Error('Vui lòng nhập nội dung.');
     const oldStaffId = hh.NhanVienID;
-    const oldMonth = hh.Ngay.slice(0, 7);
+    const oldMonth = thangOfDate(hh.Ngay);
     const loai = data.LoaiKhoan || hh.LoaiKhoan || 'Hoa Hồng';
     const doanhThu = Math.max(0, Number(data.DoanhThu) || 0);
     const tyLe = Math.max(0, Number(data.TyLeHoaHong) || 0);
@@ -2874,12 +2990,17 @@ class DatabaseService {
       NhanVienID: staff.NhanVienID, HoTen: staff.HoTen, Ngay: data.Ngay,
       ...(data.ChiNhanh ? { ChiNhanh: data.ChiNhanh } : {}), NoiDung: data.NoiDung.trim(), LoaiKhoan: loai, DoanhThu: doanhThu,
       TyLeHoaHong: tyLe, SoTienHoaHong: amount, GhiChu: data.GhiChu || '',
+      ...(data.TrangThaiThanhToan ? {
+        TrangThaiThanhToan: data.TrangThaiThanhToan,
+        PhuongThucThanhToan: data.TrangThaiThanhToan === 'Đã thanh toán' ? (data.PhuongThucThanhToan || '') : '',
+      } : {}),
     });
     this.hoaHongDirtyIds.add(hh.HoaHongID);
-    const [oldYear, oldMonthNumber] = oldMonth.split('-');
-    this.syncHoaHongToLuong(oldStaffId, `${oldMonthNumber}/${oldYear}`);
-    const [newYear, newMonthNumber] = hh.Ngay.split('-');
-    this.syncHoaHongToLuong(hh.NhanVienID, `${newMonthNumber}/${newYear}`);
+    if (oldStaffId !== hh.NhanVienID) {
+      delete hh.LuongID;
+      this.recomputeStaffPayroll(oldStaffId, oldMonth);
+    }
+    this.recomputeStaffPayroll(hh.NhanVienID, oldMonth, thangOfDate(hh.Ngay));
     this.refreshKPIs();
     this.save();
     this.logAudit(adminUser.HoTen, adminUser.Email, 'Sửa phiếu hoa hồng', `Cập nhật phiếu ${hh.HoaHongID} của ${hh.HoTen}: ${amount.toLocaleString('vi-VN')} đ`);
@@ -2897,16 +3018,15 @@ class DatabaseService {
     const nextStatus = dongY ? 'Đã duyệt' : 'Từ chối';
     // Tránh ghi Firestore, tạo audit và gửi thông báo lặp khi Admin bấm duyệt nhiều lần.
     if (hh.TrangThai === nextStatus) return hh;
+    this.assertCommissionNotLocked(hh);
 
     hh.TrangThai = nextStatus;
     hh.NgayDuyet = new Date().toISOString();
     hh.NguoiDuyet = adminUser.HoTen;
     this.hoaHongDirtyIds.add(hh.HoaHongID);
 
-    // Chỉ đồng bộ bảng lương một lần cho mỗi lần đổi trạng thái.
-    // Trước đây nhánh duyệt gọi syncHoaHongToLuong rồi đoạn phía dưới gọi lại lần hai.
-    const [commissionYear, commissionMonth] = hh.Ngay.split('-');
-    this.syncHoaHongToLuong(hh.NhanVienID, `${commissionMonth}/${commissionYear}`);
+    this.recomputeStaffPayroll(hh.NhanVienID, thangOfDate(hh.Ngay));
+    const kyLuong = this.getCommissionPayrollMonth(hh);
     this.refreshKPIs();
     this.save();
 
@@ -2919,7 +3039,7 @@ class DatabaseService {
 
     this.addNotification(
       dongY ? 'Hoa hồng đã được duyệt' : 'Hoa hồng bị từ chối',
-      `Khoản hoa hồng "${hh.NoiDung}" (${hh.SoTienHoaHong.toLocaleString('vi-VN')} đ) đã ${dongY ? 'được duyệt và cộng vào lương' : 'bị từ chối'}.`,
+      `Khoản hoa hồng "${hh.NoiDung}" (${hh.SoTienHoaHong.toLocaleString('vi-VN')} đ) đã ${dongY ? (kyLuong ? `được duyệt và cộng vào lương tháng ${kyLuong}` : 'được duyệt (đã thanh toán trước, không cộng vào lương)') : 'bị từ chối'}.`,
       dongY ? 'success' : 'warning',
       hh.NhanVienID
     );
@@ -2930,12 +3050,12 @@ class DatabaseService {
   public deleteHoaHong(id: string, adminUser: { HoTen: string; Email: string }): boolean {
     const hh = this.db.HOAHONG.find((h) => h.HoaHongID === id);
     if (!hh) throw new Error('Hoa hồng không tồn tại');
+    this.assertCommissionNotLocked(hh);
 
     this.db.HOAHONG = this.db.HOAHONG.filter((h) => h.HoaHongID !== id);
     this.hoaHongDirtyIds.delete(id);
     this.hoaHongDeletedIds.add(id);
-    const [year, month] = hh.Ngay.split('-');
-    this.syncHoaHongToLuong(hh.NhanVienID, `${month}/${year}`);
+    this.recomputeStaffPayroll(hh.NhanVienID, thangOfDate(hh.Ngay));
     this.refreshKPIs();
     this.save();
 

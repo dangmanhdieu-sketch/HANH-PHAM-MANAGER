@@ -9,7 +9,7 @@ function previousMonth(month: number, year: number): string {
 
 class AutomationManager {
   private timer: NodeJS.Timeout | null = null;
-  private lastExecutedMonth: string = '';
+  private lastSyncedHour: string = '';
   private isRunning: boolean = false;
 
   constructor() {
@@ -79,68 +79,36 @@ class AutomationManager {
    */
   public async checkScheduledJobs() {
     if (this.isRunning) return;
+    // Never compute payroll on the empty in-memory state before Firestore has loaded.
+    try {
+      await dbService.waitUntilReady();
+    } catch {
+      return;
+    }
     try {
       await this.checkWeddingReminders();
     } catch (err) {
       console.error('[Automation] Wedding reminder error:', err);
     }
 
-    const config = dbService.getConfig();
-    if (!config.AutomationEnabled) return;
+    if (!dbService.getConfig().AutomationEnabled) return;
 
+    // Mỗi giờ tính lại bảng lương một lần. Không phụ thuộc đúng phút 00:05 ngày 1,
+    // nên máy chủ ngủ hoặc khởi động lại cũng không bỏ lỡ tháng nào.
+    const hourKey = new Date().toISOString().slice(0, 13);
+    if (this.lastSyncedHour === hourKey) return;
+    this.isRunning = true;
     try {
-      // Calculate Vietnam Time (UTC+7)
-      const nowUtc = new Date();
-      const vnTime = new Date(nowUtc.getTime() + 7 * 60 * 60 * 1000);
-
-      const day = vnTime.getUTCDate();
-      const month = vnTime.getUTCMonth() + 1; // 1-12
-      const year = vnTime.getUTCFullYear();
-      const hours = String(vnTime.getUTCHours()).padStart(2, '0');
-      const minutes = String(vnTime.getUTCMinutes()).padStart(2, '0');
-      const currentTimeStr = `${hours}:${minutes}`;
-
-      const currentMonthStr = `${String(month).padStart(2, '0')}/${year}`;
-      // Bảng lương chạy đầu tháng phải là của THÁNG TRƯỚC (đã có đủ chấm công).
-      // Trước đây job tạo lương cho chính tháng vừa bắt đầu, khi chưa có ngày công nào,
-      // nên mọi nhân viên đều nhận đủ lương cơ bản.
-      const payrollMonthStr = previousMonth(month, year);
-
-      // Check monthly payroll automation condition:
-      // Day === 1 && time === config.TuDongTaoLuongGio (default "00:05")
-      if (
-        day === (config.TuDongTaoLuongNgay || 1) &&
-        currentTimeStr === (config.TuDongTaoLuongGio || '00:05') &&
-        this.lastExecutedMonth !== currentMonthStr
-      ) {
-        this.isRunning = true;
-        console.log(`[Automation] Triggering monthly payroll for ${payrollMonthStr}...`);
-
-        const result = dbService.taoBangLuongThang(payrollMonthStr, {
-          HoTen: 'Hệ thống Automation',
-          Email: 'system@hanhphambridal.vn',
-        });
-
-        this.lastExecutedMonth = currentMonthStr;
-        dbService.updateConfig({ LanChayCuoi: new Date().toISOString() }, {
-          HoTen: 'Hệ thống Automation',
-          Email: 'system@hanhphambridal.vn',
-        });
-
-        dbService.logAudit(
-          'Hệ thống Automation',
-          'system@hanhphambridal.vn',
-          'Tự động tạo bảng lương định kỳ (Scheduled Job)',
-          `Đã tạo ${result.createdCount} bảng lương cho tháng ${payrollMonthStr}, đối chiếu lại chấm công ${result.updatedCount} phiếu chờ duyệt. Bỏ qua ${result.skippedCount} phiếu đã duyệt/thanh toán.`
-        );
-
+      if (dbService.syncPayroll()) {
+        dbService.getConfig().LanChayCuoi = new Date().toISOString();
         // Scheduled jobs run outside HTTP middleware, so explicitly await the
         // same verified Firestore durability barrier before marking the job done.
         await dbService.saveAndVerify();
-        this.isRunning = false;
       }
+      this.lastSyncedHour = hourKey;
     } catch (err) {
       console.error('[Automation] Error during scheduled job check:', err);
+    } finally {
       this.isRunning = false;
     }
   }
@@ -179,25 +147,11 @@ class AutomationManager {
 
   public getStatus() {
     const config = dbService.getConfig();
-    const vnTime = new Date(Date.now() + 7 * 60 * 60 * 1000);
-    const day = vnTime.getUTCDate();
-    const month = vnTime.getUTCMonth() + 1;
-    const year = vnTime.getUTCFullYear();
-
-    // Next run estimate
-    let nextMonth = month;
-    let nextYear = year;
-    if (day > 1 || (day === 1 && vnTime.getUTCHours() > 0)) {
-      nextMonth = month === 12 ? 1 : month + 1;
-      nextYear = month === 12 ? year + 1 : year;
-    }
-    const nextRun = `01/${String(nextMonth).padStart(2, '0')}/${nextYear} lúc ${config.TuDongTaoLuongGio || '00:05'} (GMT+7)`;
-
     return {
       enabled: config.AutomationEnabled,
       lastRun: config.LanChayCuoi || 'Chưa chạy trong phiên này',
-      nextScheduledRun: nextRun,
-      schedulePattern: `Ngày ${config.TuDongTaoLuongNgay || 1} hàng tháng lúc ${config.TuDongTaoLuongGio || '00:05'} (GMT+7)`,
+      nextScheduledRun: 'Trong vòng 1 giờ tới',
+      schedulePattern: 'Tự tính lại mỗi giờ và mỗi khi mở Bảng lương',
       status: 'Đang hoạt động (Background Worker Ready)',
     };
   }

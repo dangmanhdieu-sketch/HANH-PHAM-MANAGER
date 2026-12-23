@@ -19,7 +19,6 @@ import { api, authStorage } from './api';
 // Components & Views
 import { Navbar } from './components/Navbar';
 import { CameraCaptureModal } from './components/CameraCaptureModal';
-import { ConfirmationModal } from './components/ConfirmationModal';
 import { DailyShowCommissionModal } from './components/DailyShowCommissionModal';
 import { LoginPage } from './views/LoginPage';
 import { StaffDirectory } from './views/StaffDirectory';
@@ -42,7 +41,7 @@ import { MyCommissions } from './views/employee/MyCommissions';
 import { MyProfile } from './views/employee/MyProfile';
 import { LeaveRequests } from './views/LeaveRequests';
 import { ThemeProvider, useTheme } from './context/ThemeContext';
-import { currentPayrollMonth, todayKey } from './utils/month';
+import { todayKey } from './utils/month';
 
 class AppErrorBoundary extends React.Component<
   { children: React.ReactNode },
@@ -126,10 +125,6 @@ function AppContent() {
     title: 'CHECK-IN',
   });
 
-  // Modal confirm: Tạo bảng lương tháng
-  const [confirmGeneratePayrollOpen, setConfirmGeneratePayrollOpen] = useState(false);
-  const [generatingPayroll, setGeneratingPayroll] = useState(false);
-
   // Daily Show & Commission Modal for Employee
   const [dailyClaimModalOpen, setDailyClaimModalOpen] = useState(false);
 
@@ -165,7 +160,7 @@ function AppContent() {
 
   // Load only the data needed by the active screen. This avoids downloading
   // every business table on login, tab changes, and after small edits.
-  const refreshTabData = useCallback(async (tab: string, commissionMonth?: string, scope?: 'payroll') => {
+  const refreshTabData = useCallback(async (tab: string, scope?: 'payroll') => {
     if (!currentUser) return;
 
     const loadNotifications = async () => {
@@ -236,7 +231,6 @@ function AppContent() {
             setPayrollList(await api.payroll.getAll());
             return;
           }
-          const month = commissionMonth || currentPayrollMonth();
           const [payroll, commission, staff] = await Promise.all([
             api.payroll.getAll(),
             api.commission.getAll(), // Admin needs all months so older pending requests remain visible.
@@ -244,20 +238,6 @@ function AppContent() {
           ]);
           setPayrollList(payroll);
           setCommissionList(commission);
-          setStaffList(staff);
-          return;
-        }
-        case 'luongchoduyet':
-        case 'dathanhtoan': {
-          if (scope === 'payroll') {
-            setPayrollList(await api.payroll.getAll());
-            return;
-          }
-          const [payroll, staff] = await Promise.all([
-            api.payroll.getAll(),
-            api.staff.getAll(),
-          ]);
-          setPayrollList(payroll);
           setStaffList(staff);
           return;
         }
@@ -395,10 +375,6 @@ function AppContent() {
     return () => window.clearInterval(timer);
   }, [currentUser, currentTab]);
 
-  const handleCommissionMonthChange = useCallback((month: string) => {
-    void refreshTabData('luong', month);
-  }, [refreshTabData]);
-
   // Handle Login success
   const handleLoginSuccess = (user: NhanVien) => {
     setCurrentUser(user);
@@ -445,45 +421,6 @@ function AppContent() {
     const res = await api.attendance.checkOut(data);
     alert(res.message);
     await refreshTabData(currentTab);
-  };
-
-  // Admin: TẠO BẢNG LƯƠNG THÁNG - WITH ANTI-DUPLICATE CHECK
-  const handleExecuteGenerateMonthlyPayroll = async () => {
-    setGeneratingPayroll(true);
-    try {
-      const currentMonth = currentPayrollMonth();
-      const res = await api.payroll.generateMonth(currentMonth);
-
-      setConfirmGeneratePayrollOpen(false);
-      alert(res.message);
-      await refreshTabData(currentTab);
-    } catch (err: any) {
-      alert(err.message || 'Lỗi khi tạo bảng lương tháng');
-    } finally {
-      setGeneratingPayroll(false);
-    }
-  };
-
-  // Admin: Quick Duyệt Lương
-  const handleApprovePayroll = async (luongId: string) => {
-    try {
-      const res = await api.payroll.approve(luongId);
-      alert(res.message);
-      await refreshTabData(currentTab);
-    } catch (err: any) {
-      alert(err.message || 'Lỗi khi duyệt lương');
-    }
-  };
-
-  // Admin: Trigger scheduled automation manually
-  const handleTriggerAutomation = async () => {
-    try {
-      const res = await api.automation.triggerNow();
-      alert(res.message);
-      await refreshTabData(currentTab);
-    } catch (err: any) {
-      alert(err.message || 'Lỗi khi kích hoạt automation');
-    }
   };
 
   if (initializing) {
@@ -549,9 +486,6 @@ function AppContent() {
                 pendingPayrollTotal={dashboardFinanceSummary.pendingPayrollTotal}
                 staffList={staffList}
                 automationStatus={automationStatus}
-                onGeneratePayroll={() => setConfirmGeneratePayrollOpen(true)}
-                onApprovePayroll={handleApprovePayroll}
-                onTriggerAutomation={handleTriggerAutomation}
                 onNavigateToTab={setCurrentTab}
                 pendingApprovals={pendingApprovals}
                 pendingCommissionApprovals={pendingCommissionApprovals}
@@ -593,33 +527,7 @@ function AppContent() {
                 payrollList={payrollList}
                 commissionList={commissionList}
                 staffList={staffList}
-                onRefresh={(month, scope) => refreshTabData(currentTab, month, scope)}
-                onCommissionMonthChange={handleCommissionMonthChange}
-                onGenerateMonthlyPayroll={() => setConfirmGeneratePayrollOpen(true)}
-              />
-            )}
-
-            {currentTab === 'luongchoduyet' && (
-              <PayrollManagement
-                payrollList={payrollList}
-                commissionList={commissionList}
-                staffList={staffList}
-                onRefresh={(month, scope) => refreshTabData(currentTab, month, scope)}
-                onCommissionMonthChange={handleCommissionMonthChange}
-                onGenerateMonthlyPayroll={() => setConfirmGeneratePayrollOpen(true)}
-                initialFilterStatus="Chờ duyệt"
-              />
-            )}
-
-            {currentTab === 'dathanhtoan' && (
-              <PayrollManagement
-                payrollList={payrollList}
-                commissionList={commissionList}
-                staffList={staffList}
-                onRefresh={(month, scope) => refreshTabData(currentTab, month, scope)}
-                onCommissionMonthChange={handleCommissionMonthChange}
-                onGenerateMonthlyPayroll={() => setConfirmGeneratePayrollOpen(true)}
-                initialFilterStatus="Đã thanh toán"
+                onRefresh={(scope) => refreshTabData(currentTab, scope)}
               />
             )}
 
@@ -755,19 +663,6 @@ function AppContent() {
           alert('Đã gửi kê khai thành công! Quản trị viên sẽ phê duyệt và cộng vào bảng lương của bạn.');
           void refreshTabData(currentTab).catch((refreshError) => console.error('Làm mới sau kê khai thất bại:', refreshError));
         }}
-      />
-
-      {/* CONFIRMATION MODAL: TẠO BẢNG LƯƠNG THÁNG (REQUIREMENT XXX) */}
-      <ConfirmationModal
-        isOpen={confirmGeneratePayrollOpen}
-        onClose={() => setConfirmGeneratePayrollOpen(false)}
-        onConfirm={handleExecuteGenerateMonthlyPayroll}
-        title="TẠO BẢNG LƯƠNG THÁNG NÀY"
-        message="Bạn có chắc chắn muốn tạo bảng lương cho toàn bộ nhân viên đang làm trong tháng này?&#10;&#10;Hệ thống sẽ tự động quét toàn bộ nhân viên có trạng thái 'Đang Làm', tự động bỏ qua những nhân viên đã có bảng lương để chống trùng lặp."
-        confirmText="XÁC NHẬN TẠO LƯƠNG"
-        cancelText="HỦY"
-        type="warning"
-        loading={generatingPayroll}
       />
     </div>
   );

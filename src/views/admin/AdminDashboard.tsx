@@ -14,9 +14,6 @@ interface AdminDashboardProps {
   pendingPayrollTotal: number;
   staffList: NhanVien[];
   automationStatus: any;
-  onGeneratePayroll: () => void;
-  onApprovePayroll: (luongId: string) => void;
-  onTriggerAutomation: () => void;
   onNavigateToTab: (tab: string) => void;
   pendingApprovals: import('../../types').QuanLyRecord[];
   pendingCommissionApprovals: HoaHong[];
@@ -33,7 +30,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   approvedCommissionTotal,
   pendingPayrollTotal,
   staffList,
-  onGeneratePayroll,
   onNavigateToTab,
   pendingApprovals,
   pendingCommissionApprovals,
@@ -70,11 +66,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         </div>
         <button
           type="button"
-          onClick={onGeneratePayroll}
+          onClick={() => onNavigateToTab('luong')}
           className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-stone-900 px-4 py-3 text-sm font-semibold text-[#f3dfa2] shadow-sm transition hover:bg-stone-800 sm:w-auto"
         >
           <CalendarDays className="h-4 w-4" />
-          Tạo bảng lương tháng
+          Mở bảng lương
         </button>
       </header>
 
