@@ -14,8 +14,8 @@ const dateText = (value:string) => value ? new Date(value+'T00:00:00').toLocaleD
 const statusClass = (status:string) => status === 'Hoàn thành' ? 'bg-emerald-50 text-emerald-700' : status === 'Đã hủy' ? 'bg-rose-50 text-rose-700' : status === 'Đang thực hiện' ? 'bg-sky-50 text-sky-700' : status === 'Đã xác nhận' ? 'bg-violet-50 text-violet-700' : status === 'Đã giao' ? 'bg-amber-50 text-amber-700' : 'bg-stone-100 text-stone-600';
 const priorityClass = (priority:string) => priority === 'Khẩn cấp' ? 'text-rose-700 bg-rose-50' : priority === 'Cao' ? 'text-orange-700 bg-orange-50' : priority === 'Thấp' ? 'text-stone-600 bg-stone-100' : 'text-amber-700 bg-amber-50';
 
-interface Props { staffList: NhanVien[]; currentUser: NhanVien; onRefresh?: () => void; }
-export const TaskManagement: React.FC<Props> = ({ staffList, currentUser, onRefresh }) => {
+interface Props { staffList: NhanVien[]; currentUser: NhanVien; onRefresh?: () => void; focusId?: string; }
+export const TaskManagement: React.FC<Props> = ({ staffList, currentUser, onRefresh, focusId }) => {
   const isAdmin = currentUser.Quyen === 'Admin';
   const [tasks,setTasks] = useState<QuanLyRecord[]>([]);
   const [contracts,setContracts] = useState<QuanLyRecord[]>([]);
@@ -43,6 +43,12 @@ export const TaskManagement: React.FC<Props> = ({ staffList, currentUser, onRefr
     finally { setLoading(false); }
   };
   useEffect(() => { void load(); }, []);
+  // Mở đúng việc khi đi từ thông báo.
+  useEffect(() => {
+    if (loading || !focusId) return;
+    const target = tasks.find(t => t.QuanLyID === focusId);
+    if (target) setSelected(target);
+  }, [focusId, loading]);
 
   const filtered = useMemo(() => tasks.filter(task => {
     const d=task.DuLieu||{};
@@ -70,7 +76,7 @@ export const TaskManagement: React.FC<Props> = ({ staffList, currentUser, onRefr
     try {
       const employee=staffList.find(s=>s.NhanVienID===form.NhanVienID);
       const linked=contracts.find(c=>c.QuanLyID===form.HopDongID);
-      const payload={
+      const payload:Record<string,any>={
         ...form,
         TieuDe:String(form.TieuDe).trim(),
         MoTa:String(form.MoTa||'').trim(),
@@ -81,6 +87,8 @@ export const TaskManagement: React.FC<Props> = ({ staffList, currentUser, onRefr
         CapNhatLuc:new Date().toISOString(),
         TrangThai:form.NhanVienID ? (form.TrangThai==='Chờ phân công'?'Đã giao':form.TrangThai) : 'Chờ phân công',
       };
+      // Form không sửa trạng thái: không gửi trạng thái cũ, tránh ghi đè tiến độ nhân viên vừa cập nhật.
+      if (editing) { delete payload.TrangThai; delete payload.LichSu; }
       if (editing) await api.quanLy.update(editing.QuanLyID,payload);
       else await api.quanLy.create('CONG_VIEC',payload);
       setShowForm(false); setEditing(null); await load(); onRefresh?.();

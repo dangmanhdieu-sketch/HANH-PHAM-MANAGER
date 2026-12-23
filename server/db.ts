@@ -1712,10 +1712,11 @@ class DatabaseService {
     return log;
   }
 
-  public addNotification(tieuDe: string, noiDung: string, loai: 'info' | 'success' | 'warning' | 'alert' = 'info', nhanVienId?: string) {
+  public addNotification(tieuDe: string, noiDung: string, loai: 'info' | 'success' | 'warning' | 'alert' = 'info', nhanVienId?: string, lienKetId?: string) {
     const notif: ThongBao = {
       NotificationID: `NOTIF-${Date.now().toString(36)}`,
       NhanVienID: nhanVienId,
+      ...(lienKetId ? { LienKetID: lienKetId } : {}),
       TieuDe: tieuDe,
       NoiDung: noiDung,
       Loai: loai,

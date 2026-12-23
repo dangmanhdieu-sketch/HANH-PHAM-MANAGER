@@ -27,6 +27,7 @@ interface NavbarProps {
   currentUser: NhanVien;
   currentTab: string;
   onTabChange: (tab: string) => void;
+  onOpenWorkItem: (id: string) => void;
   onLogout: () => void;
   onQuickSwitchUser: (email: string) => void;
   notifications: ThongBao[];
@@ -37,6 +38,7 @@ export const Navbar: React.FC<NavbarProps> = ({
   currentUser,
   currentTab,
   onTabChange,
+  onOpenWorkItem,
   onLogout,
   onQuickSwitchUser,
   notifications,
@@ -113,6 +115,23 @@ export const Navbar: React.FC<NavbarProps> = ({
     onTabChange(tab);
     setMobileMenuOpen(false);
     setNotifDropdownOpen(false);
+  };
+
+  // Mở đúng màn hình của thông báo. Mỗi vai trò có tên tab riêng, nên luôn chọn
+  // tab mà người dùng thật sự có để không rơi vào trang trống.
+  const openNotification = (n: ThongBao) => {
+    setNotifDropdownOpen(false);
+    setMobileMenuOpen(false);
+    if (n.LienKetID) { onOpenWorkItem(n.LienKetID); return; }
+    const title = n.TieuDe.toLowerCase();
+    const text = `${n.TieuDe} ${n.NoiDung}`.toLowerCase();
+    const candidates = /công việc|lịch cưới|phân công lịch/.test(title) ? ['congviec']
+      : /thu chi|phiếu thu|phiếu chi|thu nhập/.test(text) ? ['thuchi', 'thuchi_me']
+      : /hoa hồng/.test(text) ? ['luong', 'hoahong_me', 'luong_me']
+      : /lương/.test(text) ? ['luong', 'luong_me']
+      : /nghỉ phép|đơn nghỉ/.test(text) ? ['chamcong', 'nghiphep_me']
+      : /hợp đồng/.test(text) ? ['hopdong', 'hopdong_me'] : [];
+    onTabChange(candidates.find((id) => activeTabs.some((tab) => tab.id === id)) || activeTabs[0].id);
   };
 
   // ============================================================
@@ -295,15 +314,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                         <button
                           key={n.NotificationID}
                           type="button"
-                          onClick={() => {
-                            const text = `${n.TieuDe} ${n.NoiDung}`.toLowerCase();
-                            const target = /thu chi|phiếu thu|phiếu chi|thu nhập/.test(text) ? 'thuchi'
-                              : /hoa hồng|lương|ứng lương/.test(text) ? 'luong'
-                              : /nghỉ phép|đơn nghỉ/.test(text) ? 'chamcong'
-                              : /hợp đồng/.test(text) ? 'hopdong' : 'dashboard';
-                            onTabChange(target);
-                            setNotifDropdownOpen(false);
-                          }}
+                          onClick={() => openNotification(n)}
                           className="block w-full py-3 border-b border-stone-100 last:border-0 text-left hover:bg-stone-50"
                         >
                           <p className="text-xs font-semibold text-stone-800">
@@ -459,7 +470,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                 </button>
 
                 {notifDropdownOpen && (
-                  <div className="absolute right-0 mt-2 w-80 bg-white rounded-xl shadow-xl border border-[#e7dfd5] p-3 z-[120] max-h-96 overflow-y-auto">
+                  <div className="fixed left-16 top-44 w-80 bg-white rounded-xl shadow-xl border border-[#e7dfd5] p-3 z-[120] max-h-96 overflow-y-auto">
 
                     <div className="flex items-center justify-between pb-2 border-b border-stone-100">
 
@@ -485,9 +496,11 @@ export const Navbar: React.FC<NavbarProps> = ({
                         </p>
                       ) : (
                         notifications.slice(0, 8).map((n) => (
-                          <div
+                          <button
                             key={n.NotificationID}
-                            className="py-2.5 space-y-1"
+                            type="button"
+                            onClick={() => openNotification(n)}
+                            className="block w-full py-2.5 space-y-1 text-left hover:bg-stone-50"
                           >
                             <p className="text-xs font-semibold text-stone-800">
                               {n.TieuDe}
@@ -506,7 +519,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                                 n.TaoLuc
                               ).toLocaleDateString('vi-VN')}
                             </p>
-                          </div>
+                          </button>
                         ))
                       )}
 

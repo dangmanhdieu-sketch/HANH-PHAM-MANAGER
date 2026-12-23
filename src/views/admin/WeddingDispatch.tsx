@@ -16,8 +16,10 @@ const staffName = (staff: NhanVien[], id: string) => staff.find(x => x.NhanVienI
 const dateLabel = (s: string) => s ? new Date(s + 'T00:00:00').toLocaleDateString('vi-VN') : 'Chưa có ngày';
 const mins = (time: string) => { const [h,m] = String(time || '00:00').split(':').map(Number); return h*60+m; };
 
-interface Props { staffList: NhanVien[]; currentUser: NhanVien; }
-export const WeddingDispatch: React.FC<Props> = ({ staffList, currentUser }) => {
+const groupKeyOf = (r: QuanLyRecord) => String(r.DuLieu?.HopDongID || r.DuLieu?.MaHopDong || r.DuLieu?.KhachHang || r.QuanLyID);
+
+interface Props { staffList: NhanVien[]; currentUser: NhanVien; focusId?: string; }
+export const WeddingDispatch: React.FC<Props> = ({ staffList, currentUser, focusId }) => {
   const [records,setRecords] = useState<QuanLyRecord[]>([]);
   const [contracts,setContracts] = useState<QuanLyRecord[]>([]);
   const [loading,setLoading] = useState(true);
@@ -51,6 +53,16 @@ export const WeddingDispatch: React.FC<Props> = ({ staffList, currentUser }) => 
     finally { setLoading(false); }
   };
   useEffect(() => { void load(); }, []);
+  // Mở đúng tháng và đúng hợp đồng khi đi từ thông báo.
+  useEffect(() => {
+    if (loading || !focusId) return;
+    const target = records.find(r => r.QuanLyID === focusId);
+    if (!target) return;
+    const d = target.DuLieu || {};
+    if (d.Ngay) setMonth(String(d.Ngay).slice(0,7));
+    setExpandedContractId(groupKeyOf(target));
+    window.setTimeout(() => document.getElementById('lich-' + focusId)?.scrollIntoView({ block:'center' }), 100);
+  }, [focusId, loading]);
 
   const filtered = useMemo(() => records.filter(r => {
     const d = r.DuLieu || {};
@@ -129,7 +141,9 @@ export const WeddingDispatch: React.FC<Props> = ({ staffList, currentUser }) => 
     if (conflict) { setError(conflict); return; }
     setSaving(true);
     try {
-      const payload = { ...form, TrangThai: form.Ngay && form.Gio ? (form.TrangThai === 'Chờ xác định ngày' ? 'Chờ xác nhận' : form.TrangThai) : 'Chờ xác định ngày', ThoiLuong:Number(form.ThoiLuong||180), NguoiTaoID: currentUser.NhanVienID, NguoiTao:currentUser.HoTen, CapNhatBoi:currentUser.HoTen, CapNhatLuc:new Date().toISOString() };
+      const payload: Record<string, any> = { ...form, TrangThai: form.Ngay && form.Gio ? (form.TrangThai === 'Chờ xác định ngày' ? 'Chờ xác nhận' : form.TrangThai) : 'Chờ xác định ngày', ThoiLuong:Number(form.ThoiLuong||180), NguoiTaoID: currentUser.NhanVienID, NguoiTao:currentUser.HoTen, CapNhatBoi:currentUser.HoTen, CapNhatLuc:new Date().toISOString() };
+      // Admin không đổi trạng thái thì không gửi, tránh ghi đè tiến độ nhân viên vừa cập nhật.
+      if (editing && payload.TrangThai === editing.DuLieu?.TrangThai) delete payload.TrangThai;
       if (editing) await api.quanLy.update(editing.QuanLyID,payload);
       else await api.quanLy.create('LICH_CUOI',payload);
       setShowForm(false); setEditing(null); await load(); window.dispatchEvent(new Event('hp:notifications-refresh'));
@@ -155,10 +169,24 @@ export const WeddingDispatch: React.FC<Props> = ({ staffList, currentUser }) => 
     try { await api.quanLy.update(r.QuanLyID,isAdmin?{TrangThai:status,CapNhatBoi:currentUser.HoTen,CapNhatLuc:new Date().toISOString()}:{TrangThai:status}); await load(); window.dispatchEvent(new Event('hp:notifications-refresh')); }
     catch(e:any) { alert(e?.message || 'Không cập nhật được trạng thái.'); }
   };
+  // Hợp đồng đổi ngày sau khi đã phân công: Admin cập nhật lịch hoặc giữ ngày hiện tại.
+  const resolveDateDrift = async (r:QuanLyRecord, useContractDate:boolean) => {
+    const d = r.DuLieu || {};
+    setAdvancingId(r.QuanLyID);
+    try {
+      await api.quanLy.update(r.QuanLyID, useContractDate
+        ? { Ngay:d.NgayHopDongMoi, TrangThai:d.Gio ? 'Chờ xác nhận' : 'Chờ xác định ngày' }
+        : { GiuNgayHienTai:true });
+      await load();
+      window.dispatchEvent(new Event('hp:notifications-refresh'));
+    } catch(e:any) { alert(e?.message || 'Không cập nhật được ngày của lịch.'); }
+    finally { setAdvancingId(null); }
+  };
+  const drifted = useMemo(() => isAdmin ? records.filter(r => r.DuLieu?.NgayHopDongMoi) : [], [records, isAdmin]);
   const nextStaffStatus = (status:string) => status === 'Chờ xác nhận' ? 'Đã xác nhận' : status === 'Đã xác nhận' ? 'Đang thực hiện' : status === 'Đang thực hiện' ? 'Hoàn thành' : '';
   const nextStaffLabel: Record<string,string> = { 'Đã xác nhận': 'Nhận lịch', 'Đang thực hiện': 'Bắt đầu', 'Hoàn thành': 'Hoàn thành' };
   const advance = async (r:QuanLyRecord, status:string) => { setAdvancingId(r.QuanLyID); try { await updateStatus(r,status); } finally { setAdvancingId(null); } };
-  const groupedContracts = useMemo(() => { const groups=new Map<string,{contract:QuanLyRecord|null;events:QuanLyRecord[];key:string}>(); for(const event of filtered){const d=event.DuLieu||{};const key=String(d.HopDongID||d.MaHopDong||d.KhachHang||event.QuanLyID);if(!groups.has(key))groups.set(key,{contract:contracts.find(x=>x.QuanLyID===d.HopDongID)||null,events:[],key});groups.get(key)!.events.push(event);}return Array.from(groups.values());},[filtered,contracts]);
+  const groupedContracts = useMemo(() => { const groups=new Map<string,{contract:QuanLyRecord|null;events:QuanLyRecord[];key:string}>(); for(const event of filtered){const d=event.DuLieu||{};const key=groupKeyOf(event);if(!groups.has(key))groups.set(key,{contract:contracts.find(x=>x.QuanLyID===d.HopDongID)||null,events:[],key});groups.get(key)!.events.push(event);}return Array.from(groups.values());},[filtered,contracts]);
   const dueSoon = filtered.filter(r => r.DuLieu?.TrangThai !== 'Hoàn thành' && r.DuLieu?.TrangThai !== 'Đã hủy' && r.DuLieu?.Ngay && r.DuLieu.Ngay >= today() && r.DuLieu.Ngay <= new Date(Date.now()+3*86400000).toISOString().slice(0,10));
 
   return <div className="space-y-5">
@@ -194,12 +222,19 @@ export const WeddingDispatch: React.FC<Props> = ({ staffList, currentUser }) => 
       </div>
       {selectedDay && <div className="text-xs text-[#8A642F] font-semibold">Đang lọc ngày {dateLabel(selectedDay)} · {visibleRecords.length} công việc</div>}
     </div>
+    {drifted.length>0 && <div className="rounded-2xl border border-rose-200 bg-rose-50 p-4 space-y-3">
+      <div className="flex gap-2 text-sm font-bold text-rose-700"><AlertTriangle size={17} className="shrink-0 mt-0.5"/> {drifted.length} lịch lệch ngày so với hợp đồng</div>
+      {drifted.map(r=>{const d=r.DuLieu||{};const busy=advancingId===r.QuanLyID;return <div key={r.QuanLyID} className="flex flex-col gap-2 rounded-xl border border-rose-200 bg-white p-3 sm:flex-row sm:items-center sm:justify-between">
+        <div className="text-xs text-stone-700"><b className="text-sm text-stone-900">{d.DichVu} · {d.KhachHang}</b><div className="mt-1">Lịch: {dateLabel(d.Ngay)} · Hợp đồng: <b>{dateLabel(d.NgayHopDongMoi)}</b></div></div>
+        <div className="flex flex-wrap gap-2"><button onClick={()=>void resolveDateDrift(r,true)} disabled={busy} className="rounded-lg bg-[#c5a059] px-3 py-2 text-xs font-bold text-stone-950 disabled:opacity-50">{busy?'Đang lưu...':'Đổi theo hợp đồng'}</button><button onClick={()=>void resolveDateDrift(r,false)} disabled={busy} className="rounded-lg border border-stone-300 px-3 py-2 text-xs text-stone-700 disabled:opacity-50">Giữ ngày hiện tại</button></div>
+      </div>})}
+    </div>}
     {dueSoon.length>0 && <div className="rounded-xl border border-amber-700/50 bg-amber-950/30 p-3 text-amber-200 text-sm flex gap-2"><Bell size={17} className="shrink-0 mt-0.5"/><div><b>{dueSoon.length} lịch trong 3 ngày tới.</b> Kiểm tra người phụ trách, giờ hẹn và địa điểm.</div></div>}
     {error && !showForm && <div className="rounded-xl bg-rose-950/40 border border-rose-800 p-3 text-rose-200 text-sm">{error}</div>}
     <div className="rounded-2xl border border-[#E7DFD5] overflow-hidden bg-white">
       <div className="flex items-center justify-between p-4 border-b border-[#E7DFD5]"><h2 className="font-bold text-stone-900 flex items-center gap-2"><CalendarDays size={18} className="text-[#c5a059]"/> Hợp đồng cưới & bảng phân công</h2><button onClick={()=>void load()} className="text-stone-500 p-2" title="Tải lại"><RefreshCw size={16}/></button></div>
       {loading?<div className="p-10 text-center text-stone-500">Đang tải...</div>:groupedContracts.length===0?<div className="p-10 text-center text-stone-500">Không có hợp đồng trong bộ lọc.</div>:<div className="divide-y divide-[#EEE7DE]">{groupedContracts.map(group=>{const first=group.events[0]?.DuLieu||{}, cd=group.contract?.DuLieu||{}, name=[cd.TenCoDau,cd.TenChuRe].filter(Boolean).join(' & ')||first.KhachHang||'Khách hàng', open=expandedContractId===group.key;return <div key={group.key} className="p-3 sm:p-4"><button onClick={()=>setExpandedContractId(open?null:group.key)} className="w-full text-left rounded-xl border border-[#E7DFD5] bg-[#FFFEFC] hover:border-[#c5a059] p-3"><div className="flex justify-between gap-3"><div><div className="text-xs font-bold text-[#a97d3e]">{cd.MaHopDong||first.MaHopDong||'Hợp đồng'}</div><div className="font-bold text-stone-900 mt-1">{name}</div><div className="text-xs text-stone-500 mt-1">{group.events.length} công việc · {first.SDT||cd.SDTCoDau||cd.SDT||''}</div></div><span className="text-sm text-[#a97d3e] font-semibold">{open?'Thu gọn':'Xem phân công'}</span></div><div className="grid sm:grid-cols-3 gap-2 text-xs text-stone-700 mt-3"><div><b>Ngày nhà gái:</b> {dateLabel(cd.NgayCuoiNhaGai||first.NgayCuoiNhaGai||'')}</div><div><b>Ngày nhà trai:</b> {dateLabel(cd.NgayCuoiNhaTrai||first.NgayCuoiNhaTrai||'')}</div><div><b>Hoàn thành:</b> {group.events.filter(e=>e.DuLieu?.TrangThai==='Hoàn thành').length}/{group.events.length}</div></div></button>
-      {open&&<div className="mt-3 rounded-xl border border-[#E7DFD5] overflow-hidden"><div className="p-3 bg-[#FBF5E9] font-bold text-sm text-stone-800">Bảng phân công công việc</div><div className="divide-y divide-[#EEE7DE]">{group.events.map(r=>{const d=r.DuLieu||{};return <div key={r.QuanLyID} className="p-3 grid lg:grid-cols-[1fr_1fr_1fr_auto] gap-3 items-center"><div><b className="text-stone-900">{d.DichVu}</b><div className="text-xs text-stone-500">{dateLabel(d.Ngay)} · {d.Gio||'Chưa có giờ'}</div></div><div className="text-xs text-stone-700">{staffIdsOf(d).length===0&&<span className="mb-1 inline-block rounded-md bg-amber-50 px-2 py-0.5 font-semibold text-amber-700">Chưa phân công</span>}<div>Chụp: {staffName(staffList,d.ThoChupID)}</div><div>Makeup: {staffName(staffList,d.MakeupID)}</div><div>Quay: {staffName(staffList,d.ThoQuayID)}</div>{d.DiaDiem&&<div className="text-stone-500">📍 {d.DiaDiem}</div>}</div><div className="text-xs text-stone-600">Phụ trách: {staffName(staffList,d.NguoiPhuTrachID)}<div className="mt-1 font-semibold">{d.TrangThai||'Chờ phân công'}</div></div><div className="flex gap-2">{currentUser.Quyen==='Admin'?<><button onClick={()=>openEdit(r)} className="rounded-lg border border-stone-300 px-3 py-2 text-xs">{staffIdsOf(d).length===0?'Phân công':'Phân công / Sửa'}</button><button onClick={()=>void deleteSchedule(r)} disabled={deletingId===r.QuanLyID} className="rounded-lg border border-rose-300 px-3 py-2 text-xs text-rose-700 disabled:opacity-50"><Trash2 size={14}/>{deletingId===r.QuanLyID?'Đang xóa':'Xóa'}</button></>:isMine(d)&&nextStaffStatus(String(d.TrangThai||''))?<button onClick={()=>void advance(r,nextStaffStatus(String(d.TrangThai||'')))} disabled={advancingId===r.QuanLyID} className="rounded-lg bg-[#c5a059] px-3 py-2 text-xs font-bold text-stone-950 disabled:opacity-50">{advancingId===r.QuanLyID?'Đang lưu...':nextStaffLabel[nextStaffStatus(String(d.TrangThai||''))]}</button>:<span className="text-xs text-stone-400">{isMine(d)?'Lịch của bạn':'Chỉ xem'}</span>}</div></div>})}</div></div>}</div>})}</div>}
+      {open&&<div className="mt-3 rounded-xl border border-[#E7DFD5] overflow-hidden"><div className="p-3 bg-[#FBF5E9] font-bold text-sm text-stone-800">Bảng phân công công việc</div><div className="divide-y divide-[#EEE7DE]">{group.events.map(r=>{const d=r.DuLieu||{};return <div key={r.QuanLyID} id={'lich-'+r.QuanLyID} className="p-3 grid lg:grid-cols-[1fr_1fr_1fr_auto] gap-3 items-center"><div><b className="text-stone-900">{d.DichVu}</b><div className="text-xs text-stone-500">{dateLabel(d.Ngay)} · {d.Gio||'Chưa có giờ'}</div></div><div className="text-xs text-stone-700">{staffIdsOf(d).length===0&&<span className="mb-1 inline-block rounded-md bg-amber-50 px-2 py-0.5 font-semibold text-amber-700">Chưa phân công</span>}<div>Chụp: {staffName(staffList,d.ThoChupID)}</div><div>Makeup: {staffName(staffList,d.MakeupID)}</div><div>Quay: {staffName(staffList,d.ThoQuayID)}</div>{d.DiaDiem&&<div className="text-stone-500">📍 {d.DiaDiem}</div>}</div><div className="text-xs text-stone-600">Phụ trách: {staffName(staffList,d.NguoiPhuTrachID)}<div className="mt-1 font-semibold">{d.TrangThai||'Chờ phân công'}</div></div><div className="flex gap-2">{currentUser.Quyen==='Admin'?<><button onClick={()=>openEdit(r)} className="rounded-lg border border-stone-300 px-3 py-2 text-xs">{staffIdsOf(d).length===0?'Phân công':'Phân công / Sửa'}</button><button onClick={()=>void deleteSchedule(r)} disabled={deletingId===r.QuanLyID} className="rounded-lg border border-rose-300 px-3 py-2 text-xs text-rose-700 disabled:opacity-50"><Trash2 size={14}/>{deletingId===r.QuanLyID?'Đang xóa':'Xóa'}</button></>:isMine(d)&&nextStaffStatus(String(d.TrangThai||''))?<button onClick={()=>void advance(r,nextStaffStatus(String(d.TrangThai||'')))} disabled={advancingId===r.QuanLyID} className="rounded-lg bg-[#c5a059] px-3 py-2 text-xs font-bold text-stone-950 disabled:opacity-50">{advancingId===r.QuanLyID?'Đang lưu...':nextStaffLabel[nextStaffStatus(String(d.TrangThai||''))]}</button>:<span className="text-xs text-stone-400">{isMine(d)?'Lịch của bạn':'Chỉ xem'}</span>}</div></div>})}</div></div>}</div>})}</div>}
     </div>
     <div className="rounded-xl border border-[#E7DFD5] bg-white p-4 text-xs text-stone-500 flex gap-2"><PackageCheck size={16} className="text-[#c5a059] shrink-0"/><span>Lịch Giao album có thể nhập ngày hẹn trong trường Ngày và theo dõi trạng thái riêng. Hệ thống lưu chung với dữ liệu nghiệp vụ, không sửa hoặc thay thế hợp đồng/nhân viên hiện tại. Thông báo trong ứng dụng hoạt động; gửi Zalo cần cấu hình Zalo Official Account và quyền gửi tin phù hợp.</span></div>
 

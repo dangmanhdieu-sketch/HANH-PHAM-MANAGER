@@ -66,8 +66,8 @@ class AutomationManager {
       const message = String(data.DichVu || 'Công việc cưới') + ' – ' + String(data.KhachHang || 'Khách hàng') + ', ' + dateText + placeText + '. Còn khoảng ' + reminder.label + '. Vui lòng kiểm tra lịch và chuẩn bị.';
       dbService.updateQuanLyRecord(record.QuanLyID, { [reminder.key]: new Date().toISOString() }, systemUser);
       const assignedIds = Array.from(new Set([data.ThoChupID, data.MakeupID, data.ThoQuayID, data.NguoiPhuTrachID].filter(Boolean).map(String)));
-      for (const staffId of assignedIds) dbService.addNotification('Nhắc lịch cưới trước ' + reminder.label, message, 'warning', staffId);
-      dbService.addNotification('Sắp đến lịch cưới', message, 'warning');
+      for (const staffId of assignedIds) dbService.addNotification('Nhắc lịch cưới trước ' + reminder.label, message, 'warning', staffId, record.QuanLyID);
+      dbService.addNotification('Sắp đến lịch cưới', message, 'warning', undefined, record.QuanLyID);
       changed = true;
     }
 

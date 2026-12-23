@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { CheckSquare, CalendarDays } from 'lucide-react';
 import type { NhanVien } from '../../types';
 import { TaskManagement } from './TaskManagement';
@@ -8,10 +8,15 @@ interface Props {
   staffList: NhanVien[];
   currentUser: NhanVien;
   onRefresh: () => void;
+  /** Công việc hoặc lịch cưới cần mở, khi người dùng bấm vào thông báo. */
+  focus?: { id: string; at: number } | null;
 }
 
-export const WorkHub: React.FC<Props> = ({ staffList, currentUser, onRefresh }) => {
-  const [section, setSection] = useState<'tasks' | 'weddings'>('tasks');
+const sectionOf = (id?: string): 'tasks' | 'weddings' => (id?.startsWith('QL-LICH_CUOI') ? 'weddings' : 'tasks');
+
+export const WorkHub: React.FC<Props> = ({ staffList, currentUser, onRefresh, focus }) => {
+  const [section, setSection] = useState<'tasks' | 'weddings'>(sectionOf(focus?.id));
+  useEffect(() => { if (focus) setSection(sectionOf(focus.id)); }, [focus]);
 
   return (
     <div className="space-y-5">
@@ -33,9 +38,9 @@ export const WorkHub: React.FC<Props> = ({ staffList, currentUser, onRefresh }) 
       </div>
 
       {section === 'tasks' ? (
-        <TaskManagement staffList={staffList} currentUser={currentUser} onRefresh={onRefresh} />
+        <TaskManagement key={focus?.at} focusId={focus?.id} staffList={staffList} currentUser={currentUser} onRefresh={onRefresh} />
       ) : (
-        <WeddingDispatch staffList={staffList} currentUser={currentUser} />
+        <WeddingDispatch key={focus?.at} focusId={focus?.id} staffList={staffList} currentUser={currentUser} />
       )}
     </div>
   );

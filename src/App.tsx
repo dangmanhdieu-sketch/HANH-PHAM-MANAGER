@@ -91,6 +91,9 @@ function AppContent() {
   const [currentUser, setCurrentUser] = useState<NhanVien | null>(null);
   const [initializing, setInitializing] = useState(true);
   const [currentTab, setCurrentTab] = useState<string>('dashboard');
+  const [workFocus, setWorkFocus] = useState<{ id: string; at: number } | null>(null);
+  // Rời tab Công việc thì quên mục đang mở, để lần sau vào thấy danh sách bình thường.
+  useEffect(() => { if (currentTab !== 'congviec') setWorkFocus(null); }, [currentTab]);
   const { previewTheme } = useTheme();
 
   // Application Data States
@@ -519,7 +522,8 @@ function AppContent() {
       <Navbar
         currentUser={currentUser}
         currentTab={currentTab}
-        onTabChange={setCurrentTab}
+        onTabChange={(tab) => { setWorkFocus(null); setCurrentTab(tab); }}
+        onOpenWorkItem={(id) => { setWorkFocus({ id, at: Date.now() }); setCurrentTab('congviec'); }}
         onLogout={handleLogout}
         onQuickSwitchUser={handleQuickSwitchUser}
         notifications={notifications}
@@ -631,7 +635,7 @@ function AppContent() {
         )}
 
         {currentTab === 'congviec' && (
-          <WorkHub staffList={staffList} currentUser={currentUser} onRefresh={() => refreshTabData(currentTab)} />
+          <WorkHub staffList={staffList} currentUser={currentUser} onRefresh={() => refreshTabData(currentTab)} focus={workFocus} />
         )}
 
         {/* =========================================

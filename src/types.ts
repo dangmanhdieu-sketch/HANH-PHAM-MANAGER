@@ -189,6 +189,7 @@ export interface AuditLog {
 export interface ThongBao {
   NotificationID: string;
   NhanVienID?: string; // undefined = all or admin
+  LienKetID?: string; // QuanLyID của công việc hoặc lịch cưới cần mở
   TieuDe: string;
   NoiDung: string;
   Loai: 'info' | 'success' | 'warning' | 'alert';
