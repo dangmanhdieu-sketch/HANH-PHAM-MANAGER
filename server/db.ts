@@ -21,6 +21,7 @@ import type {
   VayCuoiItem,
   LoaiSanPhamKho,
   TrangThaiSanPhamKho,
+  BangCongThang,
 } from '../src/types.ts';
 import {
   DEFAULT_INCOME_RULES,
@@ -2375,6 +2376,82 @@ class DatabaseService {
         DenNgay: String(item.DuLieu?.DenNgay || ''),
         LoaiNghi: String(item.DuLieu?.LoaiNghi || ''),
       }));
+  }
+
+  /**
+   * Bảng chấm công chi tiết từng ngày trong tháng, xét công bằng đúng công thức của bảng lương.
+   * Có nhanVienId thì trả về một người; bỏ trống thì trả về mọi người cần đối chiếu trong tháng.
+   */
+  public getBangCongThang(thang: string, nhanVienId?: string): BangCongThang[] {
+    const { prefix } = parseThang(thang);
+    const today = this.getStudioToday();
+    const recordsByStaff = new Map<string, ChamCong[]>();
+    for (const cc of this.db.CHAMCONG) {
+      if (!cc.Ngay?.startsWith(`${prefix}-`)) continue;
+      const own = recordsByStaff.get(cc.NhanVienID);
+      if (own) own.push(cc); else recordsByStaff.set(cc.NhanVienID, [cc]);
+    }
+
+    const staffList = nhanVienId
+      ? this.db.NHANVIEN.filter((nv) => nv.NhanVienID === nhanVienId)
+      : this.db.NHANVIEN.filter((nv) =>
+          (recordsByStaff.get(nv.NhanVienID) || []).some((cc) => cc.CheckIn)
+          || (nv.Quyen !== 'Admin' && nv.Quyen !== 'Freelancer' && this.needsLuong(nv, thang)))
+        .sort((a, b) => a.HoTen.localeCompare(b.HoTen, 'vi', { sensitivity: 'base' }));
+
+    return staffList.map((nv) => {
+      const records = recordsByStaff.get(nv.NhanVienID) || [];
+      const result = computeAttendancePayroll({
+        thang,
+        luongCoBan: 0, // bảng này chỉ đối chiếu ngày công, không tính tiền
+        ngayVaoLam: nv.NgayVaoLam,
+        ngayNghiViec: this.getLastWorkingDay(nv),
+        chamCong: records,
+        approvedLeaves: this.getApprovedLeaves(nv.NhanVienID),
+        today,
+        policy: DEFAULT_ATTENDANCE_POLICY,
+      });
+      const byDate = new Map<string, ChamCong>();
+      for (const cc of records) {
+        const existing = byDate.get(cc.Ngay);
+        if (!existing || (!existing.CheckIn && cc.CheckIn)) byDate.set(cc.Ngay, cc);
+      }
+      const days = Array.from(byDate.values()).filter((cc) => cc.CheckIn);
+      return {
+        NhanVienID: nv.NhanVienID,
+        HoTen: nv.HoTen,
+        ChucVu: nv.ChucVu || '',
+        LaFreelancer: nv.Quyen === 'Freelancer',
+        Thang: thang,
+        ThangDaKetThuc: result.ThangDaKetThuc,
+        NgayDiLam: days.length,
+        SoNgayCong: result.SoNgayCong,
+        NgayCongChuan: result.NgayCongChuan,
+        SoGioLam: result.SoGioLam,
+        NgayVang: result.NgayVangKhongPhep,
+        NgayNghiPhepCoLuong: result.NgayNghiPhepCoLuong,
+        NgayNghiKhongLuong: result.NgayNghiKhongLuong,
+        SoLanTre: days.filter((cc) => cc.TrangThai !== 'Nghỉ' && String(cc.CheckIn) >= '08:30:00').length,
+        SoLanThieuCheckOut: days.filter((cc) => !cc.CheckOut && cc.Ngay < today).length,
+        NgayDuocMien: result.NgayVangDuocMien,
+        SoNgayBiTru: result.SoNgayBiTru,
+        ChiTiet: result.ChiTiet.map((day) => {
+          const cc = byDate.get(day.Ngay);
+          return {
+            Ngay: day.Ngay,
+            CheckIn: cc?.CheckIn,
+            CheckOut: cc?.CheckOut,
+            SoGioLam: cc?.SoGioLam,
+            Loai: day.Loai,
+            Cong: day.Cong,
+            TrangThai: cc?.TrangThai,
+            GhiChu: cc?.GhiChu,
+            KetQuaGiaiTrinh: cc?.KetQuaGiaiTrinh,
+            GhiChuDuyet: cc?.GhiChuDuyet,
+          };
+        }),
+      };
+    });
   }
 
   private getStudioToday(): string {

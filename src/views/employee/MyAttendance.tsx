@@ -1,8 +1,8 @@
 import React, { useState } from 'react';
-import { Clock, Calendar, MapPin, Eye, CheckCircle, AlertTriangle } from 'lucide-react';
+import { Clock, Download, Eye } from 'lucide-react';
 import type { ChamCong } from '../../types';
 import { api } from '../../api';
-import { currentMonthKey, isInMonth } from '../../utils/month';
+import { currentMonthKey, isInMonth, monthKeyToPayrollMonth } from '../../utils/month';
 
 interface MyAttendanceProps {
   attendanceList: ChamCong[];
@@ -12,6 +12,21 @@ export const MyAttendance: React.FC<MyAttendanceProps> = ({ attendanceList }) =>
   // Default to the current month (studio timezone); older months are opened by picking them.
   const [selectedMonth, setSelectedMonth] = useState<string>(() => currentMonthKey());
   const [viewPhoto, setViewPhoto] = useState<string | null>(null);
+
+  const [downloading, setDownloading] = useState(false);
+
+  const downloadTimesheet = async () => {
+    setDownloading(true);
+    try {
+      const sheets = await api.attendance.getBangCong(monthKeyToPayrollMonth(selectedMonth));
+      const { downloadTimesheetPdf } = await import('../../utils/timesheetPdf');
+      await downloadTimesheetPdf(sheets);
+    } catch (error: any) {
+      alert(error?.message || 'Không tải được bảng chấm công.');
+    } finally {
+      setDownloading(false);
+    }
+  };
 
   const filteredList = attendanceList.filter((cc) => isInMonth(cc.Ngay, selectedMonth));
 
@@ -31,7 +46,7 @@ export const MyAttendance: React.FC<MyAttendanceProps> = ({ attendanceList }) =>
           </h1>
         </div>
 
-        <div className="flex items-center gap-2 text-xs">
+        <div className="flex flex-wrap items-center gap-2 text-xs">
           <span className="font-semibold text-stone-600">Chọn tháng:</span>
           <input
             type="month"
@@ -40,6 +55,15 @@ export const MyAttendance: React.FC<MyAttendanceProps> = ({ attendanceList }) =>
             onChange={(e) => setSelectedMonth(e.target.value || currentMonthKey())}
             className="px-3 py-2 border border-stone-200 rounded-lg focus:ring-1 focus:ring-[#bf954f] bg-white text-xs"
           />
+          <button
+            type="button"
+            onClick={() => void downloadTimesheet()}
+            disabled={downloading}
+            className="flex items-center gap-2 px-4 py-2 bg-stone-900 text-white rounded-xl font-semibold transition disabled:opacity-40"
+          >
+            <Download className="w-3.5 h-3.5" />
+            <span>{downloading ? 'Đang tạo PDF...' : 'Tải bảng công PDF'}</span>
+          </button>
         </div>
       </div>
 
