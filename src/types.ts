@@ -1,4 +1,5 @@
 // HANH PHAM BRIDAL - System Types & Interfaces
+import type { IncomeRuleTable } from './utils/incomeRules';
 
 export type TrangThaiNhanVien = 'Đang Làm' | 'Tạm nghỉ' | 'Nghỉ';
 export type QuyenNguoiDung = 'Admin' | 'Nhân viên' | 'Freelancer' | 'Sale';
@@ -137,6 +138,10 @@ export interface HoaHong {
   NgayDuyet?: string;
   NguoiDuyet?: string;
   GhiChu?: string;
+  /** Công việc trong bảng giá & công thức đã dùng để tính; trống nếu nhập tay. */
+  CongViecID?: string;
+  /** Diễn giải cách tính tại thời điểm kê khai, không đổi khi bảng giá đổi. */
+  DienGiai?: string;
   TaoBoi?: 'Admin' | 'Nhân viên';
   TrangThaiThanhToan?: 'Đã thanh toán' | 'Chưa thanh toán';
   PhuongThucThanhToan?: 'Chuyển khoản' | 'Tiền mặt' | '';
@@ -220,6 +225,8 @@ export interface SystemConfig {
   TuDongTaoLuongGio: string; // "00:05"
   AutomationEnabled: boolean;
   LanChayCuoi?: string;
+  /** Bảng giá & công thức tiền show, hoa hồng. Chưa chỉnh thì dùng bảng gốc. */
+  CongThucThuNhap?: IncomeRuleTable;
 }
 
 export interface AppDesignTheme {

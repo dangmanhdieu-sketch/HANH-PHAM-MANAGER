@@ -15,7 +15,8 @@ import {
 } from 'lucide-react';
 import type { LoaiKhoanThuNhap, NhanVien } from '../types';
 import { readImageFileCompressed } from '../utils/image';
-import { SHOW_TASK_PRICES, SHOW_70_PERCENT_TASKS, getShowTaskPreset } from '../utils/showPricing';
+import { calcIncome, findRuleByLabel, type IncomeResult } from '../utils/incomeRules';
+import { useIncomeRules } from '../utils/useIncomeRules';
 import { todayKey } from '../utils/month';
 import { MoneyInput } from './MoneyInput';
 
@@ -32,6 +33,7 @@ interface DailyShowCommissionModalProps {
     DoanhThu: number;
     TyLeHoaHong: number;
     SoTienHoaHong: number;
+    CongViecID?: string;
     AnhChungTu?: string;
     GhiChu?: string;
     TrangThaiThanhToan: 'Đã thanh toán' | 'Chưa thanh toán';
@@ -68,10 +70,12 @@ export const DailyShowCommissionModal: React.FC<DailyShowCommissionModalProps> =
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
 
+  // Bảng giá & công thức do Admin chỉnh, dùng chung với máy chủ
+  const { rules, error: rulesError, retry: retryRules } = useIncomeRules(isOpen);
+
   if (!isOpen) return null;
 
-  // Bảng giá công việc show thống nhất với màn hình Admin và máy chủ
-  const quickShowTypes = SHOW_TASK_PRICES;
+  const quickShowTypes = (rules || []).filter((rule) => rule.kind === 'Tiền Show' && rule.active);
 
   // Preset quick selections for commission contracts
   const quickCommissionTypes = [
@@ -84,14 +88,24 @@ export const DailyShowCommissionModal: React.FC<DailyShowCommissionModalProps> =
   // Calculated commission
   const calculatedCommission = Math.round((doanhThu * tyLe) / 100);
 
-  // Ba hạng mục này chỉ nhận 70% mức tiền show khai báo
-  const isShow70Percent = loaiKhoan === 'Tiền Show' && !showTaskCustom && SHOW_70_PERCENT_TASKS.includes(tenDichVu);
+  // Số tiền nhận theo công thức của công việc đang chọn (chi nhánh, ngày, nhóm nhân viên)
+  const selectedRule = loaiKhoan === 'Tiền Show' && !showTaskCustom ? quickShowTypes.find((rule) => rule.label === tenDichVu) : undefined;
+  let ruleResult: IncomeResult | null = null;
+  let ruleError: string | null = null;
+  if (selectedRule) {
+    try {
+      ruleResult = calcIncome(selectedRule, { chiNhanh, ngay, nhom: currentUser.Quyen });
+    } catch (err: any) {
+      ruleError = err.message;
+    }
+  }
   // Giá được khóa khi chọn hạng mục có sẵn; chỉ mục "Khác" được tự nhập số tiền.
   const isPriceLocked = loaiKhoan === 'Tiền Show' && !showTaskCustom;
 
-  // Số tiền đề nghị duyệt thực tế; các hạng mục còn lại nhận 100%
+  const shownPrice = isPriceLocked ? selectedRule?.price || 0 : tienShow;
+  // Số tiền đề nghị duyệt thực tế; mục "Khác" nhận đúng số tiền tự nhập
   const finalAmount = loaiKhoan === 'Tiền Show'
-    ? Math.round(tienShow * (isShow70Percent ? 0.7 : 1))
+    ? (isPriceLocked ? ruleResult?.amount || 0 : tienShow)
     : calculatedCommission;
 
   const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -115,7 +129,7 @@ export const DailyShowCommissionModal: React.FC<DailyShowCommissionModalProps> =
       return;
     }
 
-    if (showTaskCustom && getShowTaskPreset(tenDichVu)) {
+    if (showTaskCustom && findRuleByLabel(quickShowTypes, 'Tiền Show', tenDichVu)) {
       setFormError('Công việc này đã có giá cố định. Vui lòng chọn trong danh sách chi tiết công việc.');
       return;
     }
@@ -138,9 +152,10 @@ export const DailyShowCommissionModal: React.FC<DailyShowCommissionModalProps> =
       Ngay: ngay,
       NoiDung: fullDescription,
       LoaiKhoan: loaiKhoan,
-      DoanhThu: loaiKhoan === 'Tiền Show' ? tienShow : doanhThu,
+      DoanhThu: loaiKhoan === 'Tiền Show' ? shownPrice : doanhThu,
       TyLeHoaHong: loaiKhoan === 'Tiền Show' ? 100 : tyLe,
       SoTienHoaHong: finalAmount,
+      CongViecID: selectedRule?.id,
       AnhChungTu: anhChungTu.trim() || undefined,
       GhiChu: ghiChu.trim() || undefined,
       TrangThaiThanhToan: trangThaiThanhToan,
@@ -248,29 +263,28 @@ export const DailyShowCommissionModal: React.FC<DailyShowCommissionModalProps> =
               <>
                 <select
                   required
+                  disabled={!rules}
                   value={showTaskCustom ? 'Khác' : tenDichVu}
                   onChange={(e) => {
                     const selected = e.target.value;
                     const preset = quickShowTypes.find((item) => item.label === selected);
                     setShowTaskCustom(selected === 'Khác');
-                    if (preset) {
-                      setTenDichVu(preset.label);
-                      setTienShow(preset.fee);
-                    } else {
-                      setTenDichVu('');
-                      setTienShow(0);
-                    }
+                    setTenDichVu(preset ? preset.label : '');
+                    setTienShow(0);
                   }}
                   className="w-full px-3 py-2.5 border border-stone-200 rounded-lg bg-white focus:ring-1 focus:ring-[#bf954f]"
                 >
-                  <option value="">-- Chọn công việc và mức giá --</option>
+                  <option value="">{rules ? '-- Chọn công việc và mức giá --' : rulesError ? 'Chưa tải được bảng giá' : 'Đang tải bảng giá...'}</option>
                   {quickShowTypes.map((item) => (
-                    <option key={item.label} value={item.label}>
-                      {item.label} — {item.fee.toLocaleString('vi-VN')}đ
+                    <option key={item.id} value={item.label}>
+                      {item.label}{item.price > 0 ? ` — ${item.price.toLocaleString('vi-VN')}đ` : ''}
                     </option>
                   ))}
                   <option value="Khác">Khác (tự nhập nội dung)</option>
                 </select>
+                {!rules && rulesError && (
+                  <p className="mt-2 text-rose-700">{rulesError} <button type="button" onClick={retryRules} className="font-bold underline">Tải lại</button></p>
+                )}
                 {showTaskCustom && (
                   <input
                     type="text"
@@ -308,9 +322,9 @@ export const DailyShowCommissionModal: React.FC<DailyShowCommissionModalProps> =
           {loaiKhoan === 'Tiền Show' ? (
             /* TIỀN SHOW INPUT */
             <div className="p-4 bg-[#FAF8F5] rounded-2xl border border-[#E7DFD5] space-y-3">
-              {isShow70Percent && (
+              {(ruleError || (ruleResult && ruleResult.amount !== selectedRule?.price)) && (
                 <div className="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
-                  Hạng mục này áp dụng mức nhận 70% số tiền show khai báo.
+                  {ruleError || `Cách tính: ${ruleResult!.explain}`}
                 </div>
               )}
               <div className="flex items-center justify-between">
@@ -319,13 +333,13 @@ export const DailyShowCommissionModal: React.FC<DailyShowCommissionModalProps> =
                   Số tiền show yêu cầu thanh toán (VNĐ) <span className="text-rose-500">*</span>
                 </label>
                 <span className="font-mono text-base font-bold text-[#a97d3e]">
-                  {tienShow.toLocaleString('vi-VN')} đ
+                  {shownPrice.toLocaleString('vi-VN')} đ
                 </span>
               </div>
 
               <MoneyInput
                 required
-                value={tienShow}
+                value={shownPrice}
                 readOnly={isPriceLocked}
                 aria-readonly={isPriceLocked}
                 placeholder={isPriceLocked ? 'Chọn công việc để tự điền giá' : 'VD: 1.500.000'}

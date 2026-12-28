@@ -269,6 +269,7 @@ export const MyCommissions: React.FC<MyCommissionsProps> = ({
                       </td>
                       <td className="px-5 py-4 max-w-[280px]">
                         <p className="font-semibold text-stone-900">{hh.NoiDung}</p>
+                        {hh.DienGiai && <p className="text-[10px] text-stone-500">{hh.DienGiai}</p>}
                         {hh.TaoBoi && (
                           <span className="text-[10px] text-stone-400">
                             Người kê khai: {hh.TaoBoi === 'Nhân viên' ? 'Bản thân' : 'Admin'}
