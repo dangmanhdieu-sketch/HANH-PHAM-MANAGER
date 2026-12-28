@@ -655,6 +655,19 @@ app.get('/api/chamcong', authenticateToken, (req: AuthRequest, res: Response) =>
   })));
 });
 
+// Bảng chấm công chi tiết tháng để tải về đối chiếu. Nhân viên chỉ lấy được của chính mình.
+app.get('/api/chamcong/bang-cong', authenticateToken, (req: AuthRequest, res: Response) => {
+  const user = req.user!;
+  const { month, nhanVienId } = req.query as Record<string, string>;
+  if (!/^(0[1-9]|1[0-2])\/20\d{2}$/.test(String(month || ''))) {
+    return res.status(400).json({ error: 'Tháng không hợp lệ. Định dạng đúng là MM/YYYY.' });
+  }
+  const target = user.Quyen === 'Admin' ? nhanVienId : user.NhanVienID;
+  const sheets = dbService.getBangCongThang(month, target || undefined);
+  if (target && !sheets.length) return res.status(404).json({ error: 'Không tìm thấy nhân viên.' });
+  return res.json(sheets);
+});
+
 app.get('/api/chamcong/:id/photos', authenticateToken, async (req: AuthRequest, res: Response) => {
   try {
     const user = req.user!;

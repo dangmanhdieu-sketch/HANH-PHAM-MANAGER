@@ -79,6 +79,27 @@ export const AttendanceManagement: React.FC<AttendanceManagementProps> = ({
     }
   };
 
+  // Tháng của bảng công tải về: tháng đang lọc, hoặc tháng chứa ngày đang xem.
+  const timesheetMonth = selectedMonth || (selectedDate ? monthKeyToPayrollMonth(selectedDate.slice(0, 7)) : currentPayrollMonth());
+  const [downloadingTimesheet, setDownloadingTimesheet] = useState(false);
+
+  const downloadTimesheet = async () => {
+    setDownloadingTimesheet(true);
+    try {
+      const sheets = await api.attendance.getBangCong(timesheetMonth, selectedStaffId === 'ALL' ? undefined : selectedStaffId);
+      if (!sheets.length) {
+        alert(`Tháng ${timesheetMonth} chưa có nhân viên nào để đối chiếu.`);
+        return;
+      }
+      const { downloadTimesheetPdf } = await import('../../utils/timesheetPdf');
+      await downloadTimesheetPdf(sheets);
+    } catch (error: any) {
+      alert(error?.message || 'Không tải được bảng chấm công.');
+    } finally {
+      setDownloadingTimesheet(false);
+    }
+  };
+
   const exportEmployeeMonthlyAttendance = () => {
     if (selectedStaffId === 'ALL' || !selectedMonth) {
       alert('Vui lòng chọn một nhân viên và một tháng trước khi xuất hồ sơ.');
@@ -123,12 +144,12 @@ export const AttendanceManagement: React.FC<AttendanceManagementProps> = ({
       const weekday = new Date(year, month - 1, day).toLocaleDateString('vi-VN', { weekday: 'long' });
       rows.push(record
         ? [date, weekday, record.CheckIn || '', record.CheckOut || '', String(record.SoGioLam ?? ''), record.TrangThai, record.GPSCheckIn || '', record.GPSCheckOut || '', (record.HasCheckInPhoto || record.AnhCheckIn) ? 'Có ảnh check-in (mở trong ứng dụng)' : 'Không có', (record.HasCheckOutPhoto || record.AnhCheckOut) ? 'Có ảnh check-out (mở trong ứng dụng)' : 'Không có', record.GhiChu || '', record.ChamCongID]
-        : [date, weekday, '', '', '', 'Không có bản ghi chấm công - không tự động tính là nghỉ/trừ lương', '', '', 'Không có', 'Không có', '', '']);
+        : [date, weekday, '', '', '', 'Không chấm công', '', '', 'Không có', 'Không có', '', '']);
     }
 
     rows.push([]);
     rows.push(['XÁC NHẬN ĐỐI CHIẾU', 'Nhân viên và quản lý kiểm tra dữ liệu chấm công, ảnh và GPS gốc trên ứng dụng.']);
-    rows.push(['Lưu ý', 'Ngày không có bản ghi check-in không mặc định là ngày nghỉ và không tự động khấu trừ lương.']);
+    rows.push(['Lưu ý', 'Ngày không chấm công và không có đơn nghỉ được duyệt sẽ tính là vắng khi tính lương.']);
 
     const csv = '\uFEFF' + rows.map((row) => row.map(csvCell).join(',')).join('\r\n');
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
@@ -203,13 +224,27 @@ export const AttendanceManagement: React.FC<AttendanceManagementProps> = ({
           </a>
           <button
             type="button"
+            onClick={() => void downloadTimesheet()}
+            disabled={downloadingTimesheet}
+            title="Giờ vào, giờ ra, số công từng ngày. Chọn nhân viên và tháng ở bộ lọc bên dưới."
+            className="flex items-center gap-2 px-4 py-2 bg-stone-900 text-white rounded-xl text-xs font-semibold transition disabled:opacity-40"
+          >
+            <Download className="w-3.5 h-3.5" />
+            <span>
+              {downloadingTimesheet
+                ? 'Đang tạo PDF...'
+                : `Bảng công PDF ${timesheetMonth} · ${selectedStaffId === 'ALL' ? 'tất cả' : staffList.find((s) => s.NhanVienID === selectedStaffId)?.HoTen || selectedStaffId}`}
+            </span>
+          </button>
+          <button
+            type="button"
             onClick={exportEmployeeMonthlyAttendance}
             disabled={selectedStaffId === 'ALL' || !selectedMonth}
             title="Chọn một nhân viên và một tháng để tải hồ sơ đối chiếu đầy đủ"
-            className="flex items-center gap-2 px-4 py-2 bg-stone-900 text-white rounded-xl text-xs font-semibold transition disabled:opacity-40 disabled:cursor-not-allowed"
+            className="flex items-center gap-2 px-4 py-2 border border-[#E7DFD5] text-stone-700 hover:bg-[#FAF8F5] rounded-xl text-xs font-semibold transition disabled:opacity-40 disabled:cursor-not-allowed"
           >
-            <Download className="w-3.5 h-3.5 text-[#d6b16f]" />
-            <span>Hồ sơ tháng của nhân viên</span>
+            <Download className="w-3.5 h-3.5 text-[#bf954f]" />
+            <span>CSV tháng của nhân viên</span>
           </button>
         </div>
       </div>

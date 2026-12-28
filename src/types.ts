@@ -58,6 +58,44 @@ export interface ChamCong {
   NgayDuyetGiaiTrinh?: string;
 }
 
+/** Một ngày trong bảng chấm công chi tiết tháng. */
+export interface BangCongNgay {
+  Ngay: string; // YYYY-MM-DD
+  CheckIn?: string;
+  CheckOut?: string;
+  SoGioLam?: number;
+  /** Kết quả xét công của ngày, cùng công thức với bảng lương. */
+  Loai: string;
+  Cong: number;
+  TrangThai?: TrangThaiChamCong;
+  GhiChu?: string;
+  KetQuaGiaiTrinh?: ChamCong['KetQuaGiaiTrinh'];
+  GhiChuDuyet?: string;
+}
+
+/** Bảng chấm công chi tiết một tháng của một nhân viên. Không chứa số tiền. */
+export interface BangCongThang {
+  NhanVienID: string;
+  HoTen: string;
+  ChucVu: string;
+  /** Freelancer không có công chuẩn, chỉ liệt kê ngày có chấm công. */
+  LaFreelancer: boolean;
+  Thang: string; // MM/YYYY
+  ThangDaKetThuc: boolean;
+  NgayDiLam: number;
+  SoNgayCong: number;
+  NgayCongChuan: number;
+  SoGioLam: number;
+  NgayVang: number;
+  NgayNghiPhepCoLuong: number;
+  NgayNghiKhongLuong: number;
+  SoLanTre: number;
+  SoLanThieuCheckOut: number;
+  NgayDuocMien: number;
+  SoNgayBiTru: number;
+  ChiTiet: BangCongNgay[];
+}
+
 export interface TamUng {
   TamUngID: string;
   NhanVienID: string;

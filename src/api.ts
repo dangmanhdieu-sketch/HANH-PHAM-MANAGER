@@ -1,6 +1,7 @@
 import type { IncomeRule, IncomeRuleTable } from './utils/incomeRules';
 import type {
   NhanVien,
+  BangCongThang,
   ChamCong,
   Luong,
   TamUng,
@@ -299,6 +300,13 @@ export const api = {
       return request<ChamCong[]>(
         `/api/chamcong?${q.toString()}`
       );
+    },
+
+    /** Bảng công chi tiết tháng (MM/YYYY). Admin bỏ trống nhanVienId để lấy mọi nhân viên. */
+    async getBangCong(month: string, nhanVienId?: string): Promise<BangCongThang[]> {
+      const q = new URLSearchParams({ month });
+      if (nhanVienId) q.append('nhanVienId', nhanVienId);
+      return request<BangCongThang[]>(`/api/chamcong/bang-cong?${q.toString()}`);
     },
 
     async getPhotos(id: string): Promise<Pick<ChamCong, 'AnhCheckIn' | 'AnhCheckOut'>> {
