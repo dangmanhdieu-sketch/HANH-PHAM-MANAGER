@@ -12,6 +12,7 @@ import { downloadPayslipPdf } from '../../utils/payslipPdf';
 import { useOptimisticList } from '../../utils/optimistic';
 import { AdvanceManagement } from './AdvanceManagement';
 import { CommissionManagement } from './CommissionManagement';
+import { IncomeRulesEditor } from './IncomeRulesEditor';
 
 interface PayrollManagementProps {
   payrollList: Luong[];
@@ -20,7 +21,7 @@ interface PayrollManagementProps {
   onRefresh: (scope?: 'payroll') => Promise<void> | void;
 }
 
-type Tab = 'luong' | 'hoahong' | 'tamung';
+type Tab = 'luong' | 'hoahong' | 'tamung' | 'congthuc';
 type Confirming =
   | { kind: 'approve' | 'pay' | 'reopen' | 'delete'; luong: Luong }
   | { kind: 'approveAll' | 'payAll' };
@@ -185,20 +186,21 @@ export const PayrollManagement: React.FC<PayrollManagementProps> = ({ payrollLis
     { id: 'luong', label: 'Bảng lương', badge: 0 },
     { id: 'hoahong', label: 'Hoa hồng & show', badge: pendingCommissions.length },
     { id: 'tamung', label: 'Tạm ứng', badge: pendingAdvances.length },
+    { id: 'congthuc', label: 'Giá & công thức', badge: 0 },
   ];
 
   return (
     <div className="mx-auto w-full max-w-5xl space-y-4 pb-8 animate-fade-in">
-      <div className="flex items-center justify-center gap-2 rounded-2xl border border-[#E7DFD5] bg-white p-2 shadow-sm">
+      {tab !== 'congthuc' && <div className="flex items-center justify-center gap-2 rounded-2xl border border-[#E7DFD5] bg-white p-2 shadow-sm">
         <button type="button" onClick={() => setPickedMonth(shiftMonth(month, -1))} className="rounded-xl p-2.5 text-stone-600 hover:bg-[#FAF8F5]" aria-label="Tháng trước"><ChevronLeft className="h-5 w-5" /></button>
         <div className="min-w-40 text-center">
           <h1 className="text-lg font-bold text-stone-900">Tháng {thang}</h1>
           {running && <p className="text-[11px] text-stone-500">Tạm tính đến hôm nay</p>}
         </div>
         <button type="button" onClick={() => setPickedMonth(shiftMonth(month, 1))} disabled={month >= currentMonthKey()} className="rounded-xl p-2.5 text-stone-600 hover:bg-[#FAF8F5] disabled:opacity-30" aria-label="Tháng sau"><ChevronRight className="h-5 w-5" /></button>
-      </div>
+      </div>}
 
-      <div role="tablist" className="grid grid-cols-3 gap-1 rounded-2xl border border-[#E7DFD5] bg-white p-1 shadow-sm">
+      <div role="tablist" className="grid grid-cols-2 gap-1 rounded-2xl sm:grid-cols-4 border border-[#E7DFD5] bg-white p-1 shadow-sm">
         {tabs.map((item) => (
           <button key={item.id} type="button" role="tab" aria-selected={tab === item.id} onClick={() => setTab(item.id)}
             className={`flex items-center justify-center gap-1.5 rounded-xl px-1 py-2.5 text-xs font-bold transition ${tab === item.id ? 'bg-[#F3EADB] text-stone-900' : 'text-stone-500 hover:bg-[#FAF8F5]'}`}>
@@ -269,6 +271,8 @@ export const PayrollManagement: React.FC<PayrollManagementProps> = ({ payrollLis
           onChanged={() => { void loadAdvances(); void onRefresh('payroll'); }}
         />
       )}
+
+      {tab === 'congthuc' && <IncomeRulesEditor />}
 
       {opened && (
         <PayslipDetail

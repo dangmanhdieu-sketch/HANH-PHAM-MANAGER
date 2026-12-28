@@ -22,6 +22,15 @@ import type {
   LoaiSanPhamKho,
   TrangThaiSanPhamKho,
 } from '../src/types.ts';
+import {
+  DEFAULT_INCOME_RULES,
+  calcIncome,
+  describeCondition,
+  findShowRuleInDescription,
+  normalizeRules,
+  type IncomeRule,
+  type IncomeRuleTable,
+} from '../src/utils/incomeRules.ts';
 import { computeAttendancePayroll, isPayrollMonthClosed, parseThang, DEFAULT_ATTENDANCE_POLICY, type ApprovedLeave } from './payrollAttendance.ts';
 import { nextThang, previousThang, sameJson, thangKey, thangOfDate, PAYROLL_AUTO_FROM, PAYROLL_CARRY_FROM, PAYROLL_SYNC_FROM } from './payrollPeriod.ts';
 
@@ -265,6 +274,10 @@ function restoreFirestoreValue(value: any): any {
 }
 
 type FirestoreTableName = 'NHANVIEN' | 'CHAMCONG' | 'LUONG' | 'TAM_UNG' | 'HOAHONG' | 'THONGKE' | 'AUDIT_LOG' | 'NOTIFICATIONS' | 'QUAN_LY' | 'SYSTEM_CONFIG' | 'THEME';
+
+/** Tỷ lệ ghi trên phiếu: tiền show luôn 100, hoa hồng là phần trăm thực nhận trên doanh thu. */
+const effectiveRate = (rule: IncomeRule, amount: number, doanhThu: number) =>
+  rule.kind === 'Tiền Show' ? 100 : doanhThu > 0 ? Math.round((amount / doanhThu) * 10000) / 100 : 0;
 
 class DatabaseService {
   private db: DatabaseSchema;
@@ -2871,6 +2884,31 @@ class DatabaseService {
     return luong;
   }
 
+  /**
+   * Đối chiếu một khoản với bảng giá & công thức. Nhân viên luôn bị tính lại
+   * theo bảng, chỉ mục "Khác" giữ số tiền tự nhập. Admin được sửa số tiền; khi
+   * đó phần diễn giải bỏ trống vì không còn đúng công thức.
+   */
+  private applyIncomeRule(
+    data: { NoiDung: string; Ngay: string; ChiNhanh?: string; LoaiKhoan?: 'Tiền Show' | 'Hoa Hồng'; DoanhThu?: number; SoTienHoaHong?: number; CongViecID?: string },
+    staff: NhanVien,
+    isAdmin: boolean
+  ): { rule?: IncomeRule; amount?: number; explain?: string } {
+    const kind = data.LoaiKhoan || 'Hoa Hồng';
+    const rules = this.getIncomeRules().rules;
+    // Nội dung hiển thị quyết định công việc của nhân viên, để không thể gửi
+    // tên việc này kèm mã của việc khác có giá cao hơn.
+    const rule = !isAdmin && kind === 'Tiền Show'
+      ? findShowRuleInDescription(rules, data.NoiDung)
+      : rules.find((item) => item.id === data.CongViecID && item.kind === kind);
+    if (!rule) return {};
+    const result = calcIncome(rule, { chiNhanh: data.ChiNhanh, ngay: data.Ngay, nhom: staff.Quyen, doanhThu: Number(data.DoanhThu) || 0 });
+    const typed = Math.round(Number(data.SoTienHoaHong) || 0);
+    if (isAdmin && typed > 0 && typed !== result.amount) return { rule, amount: typed };
+    if (result.amount <= 0) throw new Error(`"${rule.label}" tính ra 0đ, kiểm tra lại số tiền nhập.`);
+    return { rule, amount: result.amount, explain: result.explain };
+  }
+
   // HOAHONG methods
   public getHoaHongList(filter?: { nhanVienId?: string; trangThai?: string; month?: string }): HoaHong[] {
     let result = [...this.db.HOAHONG];
@@ -2893,10 +2931,12 @@ class DatabaseService {
       NhanVienID: string;
       Ngay: string;
       NoiDung: string;
+      ChiNhanh?: 'HP_DONG_XOAI' | 'HP_BINH_LONG';
       LoaiKhoan?: 'Tiền Show' | 'Hoa Hồng';
       DoanhThu?: number;
       TyLeHoaHong?: number;
       SoTienHoaHong?: number;
+      CongViecID?: string;
       AnhChungTu?: string;
       GhiChu?: string;
       TaoBoi?: 'Admin' | 'Nhân viên';
@@ -2909,11 +2949,15 @@ class DatabaseService {
     if (!nv) throw new Error('Nhân viên không tồn tại');
 
     const loaiKhoan = data.LoaiKhoan || 'Hoa Hồng';
-    const doanhThu = Number(data.DoanhThu) || 0;
-    const tyLe = Number(data.TyLeHoaHong) || 0;
+    const ngay = data.Ngay || new Date().toISOString().split('T')[0];
+    const applied = this.applyIncomeRule({ ...data, Ngay: ngay, LoaiKhoan: loaiKhoan }, nv, user.Quyen === 'Admin');
+    const doanhThu = applied.rule?.kind === 'Tiền Show' ? applied.rule.price : Number(data.DoanhThu) || 0;
+    const tyLe = applied.rule ? effectiveRate(applied.rule, applied.amount!, doanhThu) : Number(data.TyLeHoaHong) || 0;
 
     let soTien = 0;
-    if (loaiKhoan === 'Tiền Show') {
+    if (applied.amount !== undefined) {
+      soTien = applied.amount;
+    } else if (loaiKhoan === 'Tiền Show') {
       soTien = data.SoTienHoaHong !== undefined && data.SoTienHoaHong > 0
         ? Number(data.SoTienHoaHong)
         : Math.round((doanhThu * (tyLe > 0 ? tyLe : 100)) / 100);
@@ -2929,7 +2973,8 @@ class DatabaseService {
       HoaHongID: hoaHongId,
       NhanVienID: nv.NhanVienID,
       HoTen: nv.HoTen,
-      Ngay: data.Ngay || new Date().toISOString().split('T')[0],
+      ...(data.ChiNhanh ? { ChiNhanh: data.ChiNhanh } : {}),
+      Ngay: ngay,
       NoiDung: data.NoiDung.trim(),
       LoaiKhoan: loaiKhoan,
       DoanhThu: doanhThu,
@@ -2938,6 +2983,7 @@ class DatabaseService {
       AnhChungTu: data.AnhChungTu,
       TrangThai: 'Chờ duyệt',
       GhiChu: data.GhiChu || '',
+      ...(applied.rule ? { CongViecID: applied.rule.id, DienGiai: applied.explain || '' } : {}),
       TaoBoi: data.TaoBoi || (user.Quyen === 'Admin' ? 'Admin' : 'Nhân viên'),
       TrangThaiThanhToan: data.TrangThaiThanhToan || 'Chưa thanh toán',
       PhuongThucThanhToan: data.TrangThaiThanhToan === 'Đã thanh toán' ? (data.PhuongThucThanhToan || '') : '',
@@ -2968,7 +3014,7 @@ class DatabaseService {
 
   public updateHoaHong(
     hoaHongId: string,
-    data: { NhanVienID: string; Ngay: string; NoiDung: string; ChiNhanh?: 'HP_DONG_XOAI' | 'HP_BINH_LONG'; LoaiKhoan?: 'Tiền Show' | 'Hoa Hồng'; DoanhThu?: number; TyLeHoaHong?: number; SoTienHoaHong?: number; GhiChu?: string; TrangThaiThanhToan?: 'Đã thanh toán' | 'Chưa thanh toán'; PhuongThucThanhToan?: 'Chuyển khoản' | 'Tiền mặt' | '' },
+    data: { NhanVienID: string; Ngay: string; NoiDung: string; ChiNhanh?: 'HP_DONG_XOAI' | 'HP_BINH_LONG'; LoaiKhoan?: 'Tiền Show' | 'Hoa Hồng'; DoanhThu?: number; TyLeHoaHong?: number; SoTienHoaHong?: number; CongViecID?: string; GhiChu?: string; TrangThaiThanhToan?: 'Đã thanh toán' | 'Chưa thanh toán'; PhuongThucThanhToan?: 'Chuyển khoản' | 'Tiền mặt' | '' },
     adminUser: { HoTen: string; Email: string }
   ): HoaHong {
     const hh = this.db.HOAHONG.find((item) => item.HoaHongID === hoaHongId);
@@ -2982,14 +3028,25 @@ class DatabaseService {
     const oldMonth = thangOfDate(hh.Ngay);
     const loai = data.LoaiKhoan || hh.LoaiKhoan || 'Hoa Hồng';
     const doanhThu = Math.max(0, Number(data.DoanhThu) || 0);
-    const tyLe = Math.max(0, Number(data.TyLeHoaHong) || 0);
-    const amount = loai === 'Tiền Show'
+    // Phiếu cũ giữ nguyên số tiền và diễn giải nếu Admin không đổi số tiền, kể
+    // cả khi công thức đã khác hoặc công việc đã bị xóa khỏi bảng.
+    const typedAmount = Math.round(Number(data.SoTienHoaHong) || 0);
+    const unchanged = !!data.CongViecID && data.CongViecID === hh.CongViecID && loai === hh.LoaiKhoan && typedAmount === hh.SoTienHoaHong && typedAmount > 0;
+    const applied = unchanged
+      ? { amount: hh.SoTienHoaHong, explain: hh.DienGiai }
+      : this.applyIncomeRule({ ...data, LoaiKhoan: loai, ChiNhanh: data.ChiNhanh || hh.ChiNhanh }, staff, true);
+    const byRule = applied.amount !== undefined;
+    const tyLe = 'rule' in applied && applied.rule
+      ? effectiveRate(applied.rule, applied.amount!, doanhThu)
+      : Math.max(0, Number(data.TyLeHoaHong) || 0);
+    const amount = byRule ? applied.amount! : loai === 'Tiền Show'
       ? Math.max(0, Number(data.SoTienHoaHong) || 0)
       : (tyLe > 0 ? Math.round(doanhThu * tyLe / 100) : Math.max(0, Number(data.SoTienHoaHong) || 0));
     Object.assign(hh, {
       NhanVienID: staff.NhanVienID, HoTen: staff.HoTen, Ngay: data.Ngay,
       ...(data.ChiNhanh ? { ChiNhanh: data.ChiNhanh } : {}), NoiDung: data.NoiDung.trim(), LoaiKhoan: loai, DoanhThu: doanhThu,
       TyLeHoaHong: tyLe, SoTienHoaHong: amount, GhiChu: data.GhiChu || '',
+      CongViecID: byRule ? data.CongViecID : '', DienGiai: byRule ? applied.explain || '' : '',
       ...(data.TrangThaiThanhToan ? {
         TrangThaiThanhToan: data.TrangThaiThanhToan,
         PhuongThucThanhToan: data.TrangThaiThanhToan === 'Đã thanh toán' ? (data.PhuongThucThanhToan || '') : '',
@@ -3174,9 +3231,12 @@ class DatabaseService {
   }
 
   public updateConfig(newConfig: Partial<SystemConfig>, adminUser: { HoTen: string; Email: string }): SystemConfig {
+    // Bảng công thức chỉ đổi qua updateIncomeRules, để form cấu hình chung (có
+    // thể đang giữ bản cũ) không ghi đè.
+    const { CongThucThuNhap: _ignored, ...rest } = newConfig || {};
     this.db.SYSTEM_CONFIG = {
       ...this.db.SYSTEM_CONFIG,
-      ...newConfig,
+      ...rest,
     };
     this.save();
     this.logAudit(
@@ -3187,6 +3247,50 @@ class DatabaseService {
     );
     return this.db.SYSTEM_CONFIG;
   }
+
+  public getIncomeRules(): IncomeRuleTable {
+    const saved = this.db.SYSTEM_CONFIG?.CongThucThuNhap;
+    if (saved && Array.isArray(saved.rules)) return saved;
+    return { version: 0, rules: DEFAULT_INCOME_RULES.map((rule) => ({ ...rule, conditions: [] })) };
+  }
+
+  /** Lưu bảng giá & công thức. Chỉ áp dụng cho khoản kê khai sau đó; phiếu cũ giữ nguyên số tiền. */
+  public updateIncomeRules(input: unknown, baseVersion: number, adminUser: { HoTen: string; Email: string }): IncomeRuleTable {
+    const before = this.getIncomeRules();
+    if (baseVersion !== before.version) {
+      // Gửi lại đúng nội dung đã nhận (lần trước Firebase chưa xác nhận): coi như lưu xong.
+      if (JSON.stringify(normalizeRules(input)) === JSON.stringify(before.rules)) return before;
+      throw new Error('Bảng này vừa được sửa ở nơi khác. Bấm "Bỏ thay đổi" để tải bản mới rồi sửa lại.');
+    }
+    const rules = normalizeRules(input);
+    const table: IncomeRuleTable = { version: before.version + 1, rules };
+    this.db.SYSTEM_CONFIG = { ...this.db.SYSTEM_CONFIG, CongThucThuNhap: table };
+    this.save();
+
+    const describe = (rule: IncomeRule) => [
+      rule.kind === 'Tiền Show' ? `giá ${rule.price.toLocaleString('vi-VN')}đ` : '',
+      `tỷ lệ ${rule.rate}%`,
+      rule.formula,
+      ...rule.conditions.map((c) => `${describeCondition(c)}: ${c.formula}`),
+      rule.min !== null ? `thấp nhất ${rule.min.toLocaleString('vi-VN')}đ` : '',
+      rule.max !== null ? `cao nhất ${rule.max.toLocaleString('vi-VN')}đ` : '',
+      rule.active ? '' : 'đang tắt',
+    ].filter(Boolean).join(', ');
+    const changes: string[] = [];
+    for (const rule of rules) {
+      const old = before.rules.find((item) => item.id === rule.id);
+      if (!old) changes.push(`Thêm "${rule.label}" (${describe(rule)})`);
+      else if (old.label !== rule.label || describe(old) !== describe(rule)) {
+        changes.push(`Sửa "${old.label}"${old.label !== rule.label ? ` thành "${rule.label}"` : ''}: ${describe(old)} → ${describe(rule)}`);
+      }
+    }
+    for (const old of before.rules) {
+      if (!rules.some((rule) => rule.id === old.id)) changes.push(`Xóa "${old.label}" (${describe(old)})`);
+    }
+    this.logAudit(adminUser.HoTen, adminUser.Email, 'Cập nhật giá & công thức tiền show, hoa hồng', changes.join('; ') || 'Đổi thứ tự công việc');
+    return table;
+  }
+
   // Remove the known seeded demo employee and only records linked to that employee.
   // All unrelated user-entered data, Admin credentials, studio config and theme are preserved.
 

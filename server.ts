@@ -7,7 +7,6 @@ import bcrypt from 'bcryptjs';
 import { gzipSync } from 'node:zlib';
 import dotenv from 'dotenv';
 import { dbService } from './server/db.ts';
-import { findPresetInShowDescription, calcShowPayout } from './src/utils/showPricing.ts';
 import { inventoryService } from './server/inventory.ts';
 import { createHmac, hkdfSync, randomBytes, timingSafeEqual } from 'node:crypto';
 import { uploadInventoryImage, trashInventoryImage, uploadAttendancePhoto, getAttendancePhotoDataUrl, createGoogleDriveAuthorizationUrl, exchangeGoogleDriveCode } from './server/drive.ts';
@@ -1965,17 +1964,6 @@ app.post('/api/hoahong', authenticateToken, (req: AuthRequest, res: Response) =>
       payload.NhanVienID = authenticatedEmployeeId;
       payload.TaoBoi = 'Nhân viên';
 
-      // Nhân viên không được tự đổi giá của hạng mục show có sẵn trong bảng
-      // giá: máy chủ luôn tính lại theo bảng giá, chỉ mục "Khác" giữ số tiền
-      // nhân viên nhập.
-      if (payload.LoaiKhoan === 'Tiền Show') {
-        const preset = findPresetInShowDescription(String(payload.NoiDung || ''));
-        if (preset) {
-          payload.DoanhThu = preset.fee;
-          payload.TyLeHoaHong = 100;
-          payload.SoTienHoaHong = calcShowPayout(preset.label, preset.fee);
-        }
-      }
     } else {
       payload.TaoBoi = payload.TaoBoi || 'Admin';
     }
@@ -2125,12 +2113,34 @@ app.post('/api/automation/run-now', authenticateToken, requireAdmin, (req: AuthR
 });
 
 app.get('/api/config', authenticateToken, (_req: AuthRequest, res: Response) => {
-  return res.json(dbService.getConfig());
+  // Bảng công thức có đường đọc riêng, chỉ trả phần mỗi người được xem.
+  const { CongThucThuNhap: _rules, ...config } = dbService.getConfig();
+  return res.json(config);
 });
 
 app.put('/api/config', authenticateToken, requireAdmin, (req: AuthRequest, res: Response) => {
   try {
     const updated = dbService.updateConfig(req.body, {
+      HoTen: req.user!.HoTen,
+      Email: req.user!.Email,
+    });
+    return res.json(updated);
+  } catch (err: any) {
+    return res.status(400).json({ error: err.message });
+  }
+});
+
+// Bảng giá & công thức tiền show, hoa hồng. Nhân viên chỉ nhận các công việc
+// tiền show đang dùng (form kê khai cần); chỉ Admin xem hết và sửa.
+app.get('/api/cong-thuc', authenticateToken, (req: AuthRequest, res: Response) => {
+  const table = dbService.getIncomeRules();
+  if (req.user!.Quyen === 'Admin') return res.json(table);
+  return res.json({ ...table, rules: table.rules.filter((rule) => rule.kind === 'Tiền Show' && rule.active) });
+});
+
+app.put('/api/cong-thuc', authenticateToken, requireAdmin, (req: AuthRequest, res: Response) => {
+  try {
+    const updated = dbService.updateIncomeRules(req.body?.rules, Number(req.body?.version), {
       HoTen: req.user!.HoTen,
       Email: req.user!.Email,
     });

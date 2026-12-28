@@ -25,6 +25,8 @@ import { MoneyInput } from '../../components/MoneyInput';
 import { api } from '../../api';
 import { useOptimisticList } from '../../utils/optimistic';
 import { formatMonthKeyLabel, todayKey } from '../../utils/month';
+import { calcIncome, type IncomeRule } from '../../utils/incomeRules';
+import { useIncomeRules } from '../../utils/useIncomeRules';
 
 interface CommissionManagementProps {
   commissionList: HoaHong[];
@@ -123,10 +125,34 @@ export const CommissionManagement: React.FC<CommissionManagementProps> = ({
     DoanhThu: 20000000,
     TyLeHoaHong: 5,
     SoTienHoaHong: 1000000,
+    CongViecID: '',
     AnhChungTu: '',
     GhiChu: '',
     TrangThaiThanhToan: 'Chưa thanh toán' as 'Đã thanh toán' | 'Chưa thanh toán',
     PhuongThucThanhToan: '' as '' | 'Chuyển khoản' | 'Tiền mặt',
+  });
+
+  // Bảng giá & công thức chỉnh ở tab "Giá & công thức"
+  const { rules, error: rulesError, retry: retryRules } = useIncomeRules(modalOpen);
+  const usableRules = (kind: LoaiKhoanThuNhap) => (rules || []).filter((rule) => rule.kind === kind && (rule.active || rule.id === formData.CongViecID));
+  const ruleOf = (id: string) => (rules || []).find((rule) => rule.id === id);
+  const calcFor = (rule: IncomeRule, data: typeof formData) => {
+    try {
+      return calcIncome(rule, { chiNhanh: data.ChiNhanh, ngay: data.Ngay, nhom: staffList.find((nv) => nv.NhanVienID === data.NhanVienID)?.Quyen, doanhThu: data.DoanhThu });
+    } catch {
+      return null;
+    }
+  };
+  const activeRule = ruleOf(formData.CongViecID);
+  const activeResult = activeRule ? calcFor(activeRule, formData) : null;
+  /** Đổi form và tính lại tiền, trừ khi Admin đã tự sửa khác công thức (hoặc phiếu cũ theo giá cũ). */
+  const changeForm = (patch: Partial<typeof formData>, force = false) => setFormData((prev) => {
+    const next = { ...prev, ...patch };
+    const rule = ruleOf(next.CongViecID);
+    // Loại đã bị xóa khỏi bảng: chuyển sang tự nhập để số tiền vẫn theo doanh thu mới.
+    if (!rule) return force && rules ? { ...next, CongViecID: '' } : next;
+    const followsRule = calcFor(rule, prev)?.amount === prev.SoTienHoaHong;
+    return force || followsRule ? { ...next, SoTienHoaHong: calcFor(rule, next)?.amount || 0 } : next;
   });
 
   const [saving, setSaving] = useState(false);
@@ -189,7 +215,7 @@ export const CommissionManagement: React.FC<CommissionManagementProps> = ({
 
   // Computed amount for form preview
   const computedAmount =
-    formData.LoaiKhoan === 'Tiền Show'
+    formData.LoaiKhoan === 'Tiền Show' || formData.CongViecID
       ? formData.SoTienHoaHong
       : (Number(formData.TyLeHoaHong) > 0 ? Math.round((Number(formData.DoanhThu) * Number(formData.TyLeHoaHong)) / 100) : Number(formData.SoTienHoaHong || 0));
 
@@ -204,11 +230,12 @@ export const CommissionManagement: React.FC<CommissionManagementProps> = ({
 
     try {
       if (!['HP_DONG_XOAI', 'HP_BINH_LONG'].includes(formData.ChiNhanh)) throw new Error('Vui lòng chọn chi nhánh.');
+      if (!(computedAmount > 0)) throw new Error('Số tiền ghi nhận phải lớn hơn 0.');
       if (editingCommission) {
         await api.commission.update(editingCommission.HoaHongID, {
           NhanVienID: formData.NhanVienID, Ngay: formData.Ngay, NoiDung: formData.NoiDung, ChiNhanh: formData.ChiNhanh as 'HP_DONG_XOAI' | 'HP_BINH_LONG',
           LoaiKhoan: formData.LoaiKhoan, DoanhThu: formData.DoanhThu,
-          TyLeHoaHong: formData.TyLeHoaHong, SoTienHoaHong: computedAmount, GhiChu: formData.GhiChu,
+          TyLeHoaHong: formData.TyLeHoaHong, SoTienHoaHong: computedAmount, CongViecID: formData.CongViecID, GhiChu: formData.GhiChu,
           TrangThaiThanhToan: formData.TrangThaiThanhToan, PhuongThucThanhToan: formData.PhuongThucThanhToan,
         });
       } else {
@@ -226,8 +253,8 @@ export const CommissionManagement: React.FC<CommissionManagementProps> = ({
 
   const openEditCommission = (hh: HoaHong) => {
     setEditingCommission(hh);
-    setCustomShowTask(hh.LoaiKhoan === 'Tiền Show' && !['MK đám hỏi, rước dâu, nhà thờ','MK cô dâu Đám cưới','MK chụp cổng 1c','MK chụp cổng 2c','MK tiệc tại tiệm','MK tiệc tại nhà khách','MK bà sui','Chụp TT Máy lẻ','Chụp TT máy Tặng','Chụp PS máy Lẻ','Chụp PS Kèm Máy TT','Quay PS','Quay TT'].includes(hh.NoiDung));
-    setFormData({ NhanVienID: hh.NhanVienID, ChiNhanh: hh.ChiNhanh || 'HP_DONG_XOAI', Ngay: hh.Ngay, NoiDung: hh.NoiDung, LoaiKhoan: hh.LoaiKhoan || 'Hoa Hồng', DoanhThu: Number(hh.DoanhThu || 0), TyLeHoaHong: Number(hh.TyLeHoaHong || 0), SoTienHoaHong: Number(hh.SoTienHoaHong || 0), AnhChungTu: hh.AnhChungTu || '', GhiChu: hh.GhiChu || '', TrangThaiThanhToan: hh.TrangThaiThanhToan || 'Chưa thanh toán', PhuongThucThanhToan: hh.PhuongThucThanhToan || '' });
+    setCustomShowTask(hh.LoaiKhoan === 'Tiền Show' && !hh.CongViecID);
+    setFormData({ NhanVienID: hh.NhanVienID, ChiNhanh: hh.ChiNhanh || 'HP_DONG_XOAI', Ngay: hh.Ngay, NoiDung: hh.NoiDung, LoaiKhoan: hh.LoaiKhoan || 'Hoa Hồng', DoanhThu: Number(hh.DoanhThu || 0), TyLeHoaHong: Number(hh.TyLeHoaHong || 0), SoTienHoaHong: Number(hh.SoTienHoaHong || 0), CongViecID: hh.CongViecID || '', AnhChungTu: hh.AnhChungTu || '', GhiChu: hh.GhiChu || '', TrangThaiThanhToan: hh.TrangThaiThanhToan || 'Chưa thanh toán', PhuongThucThanhToan: hh.PhuongThucThanhToan || '' });
     setFormError(null);
     setModalOpen(true);
   };
@@ -299,7 +326,8 @@ export const CommissionManagement: React.FC<CommissionManagementProps> = ({
                 LoaiKhoan: 'Tiền Show',
                 DoanhThu: 20000000,
                 TyLeHoaHong: 5,
-                SoTienHoaHong: 800000,
+                SoTienHoaHong: 0,
+                CongViecID: '',
                 AnhChungTu: '',
                 GhiChu: '',
                 TrangThaiThanhToan: 'Chưa thanh toán',
@@ -453,6 +481,7 @@ export const CommissionManagement: React.FC<CommissionManagementProps> = ({
                       </td>
                       <td className="px-5 py-4 max-w-[260px]">
                         <p className="font-medium text-stone-900">{hh.NoiDung}</p>
+                        {hh.DienGiai && <p className="mt-0.5 text-[10px] text-stone-500">{hh.DienGiai}</p>}
                         <div className="flex items-center gap-2 mt-0.5">
                           {hh.TaoBoi === 'Nhân viên' && (
                             <span className="text-[9px] px-1.5 py-0.5 rounded bg-amber-50 text-amber-700 font-medium border border-amber-200">
@@ -562,7 +591,8 @@ export const CommissionManagement: React.FC<CommissionManagementProps> = ({
 
               <section className="rounded-xl border-2 border-amber-500 bg-amber-50 p-4">
                 <label className="block text-sm font-bold text-stone-900 mb-2">CHI NHÁNH GHI NHẬN HOA HỒNG *</label>
-                <select required value={formData.ChiNhanh} onChange={(e) => setFormData({ ...formData, ChiNhanh: e.target.value })} className="w-full px-3 py-3 text-base border-2 border-stone-400 rounded-lg bg-white">
+                <select required value={formData.ChiNhanh} onChange={(e) => changeForm({ ChiNhanh: e.target.value })} className="w-full px-3 py-3 text-base border-2 border-stone-400 rounded-lg bg-white">
+                  <option value="">-- Chọn chi nhánh --</option>
                   <option value="HP_DONG_XOAI">HP Đồng Xoài</option>
                   <option value="HP_BINH_LONG">HP Bình Long</option>
                 </select>
@@ -573,7 +603,7 @@ export const CommissionManagement: React.FC<CommissionManagementProps> = ({
                 <div className="grid grid-cols-2 gap-2">
                   <button
                     type="button"
-                    onClick={() => { setCustomShowTask(false); setFormData({ ...formData, LoaiKhoan: 'Tiền Show', NoiDung: '' }); }}
+                    onClick={() => { setCustomShowTask(false); setFormData({ ...formData, LoaiKhoan: 'Tiền Show', NoiDung: '', CongViecID: '', SoTienHoaHong: 0 }); }}
                     className={`py-2 px-3 rounded-lg border text-center font-bold ${
                       formData.LoaiKhoan === 'Tiền Show'
                         ? 'bg-stone-900 text-white border-stone-900'
@@ -584,7 +614,7 @@ export const CommissionManagement: React.FC<CommissionManagementProps> = ({
                   </button>
                   <button
                     type="button"
-                    onClick={() => { setCustomShowTask(false); setFormData({ ...formData, LoaiKhoan: 'Hoa Hồng' }); }}
+                    onClick={() => { setCustomShowTask(false); changeForm({ LoaiKhoan: 'Hoa Hồng', ...(formData.LoaiKhoan === 'Tiền Show' && formData.CongViecID ? { NoiDung: '' } : {}), CongViecID: usableRules('Hoa Hồng')[0]?.id || '' }, true); }}
                     className={`py-2 px-3 rounded-lg border text-center font-bold ${
                       formData.LoaiKhoan === 'Hoa Hồng'
                         ? 'bg-stone-900 text-white border-stone-900'
@@ -603,7 +633,7 @@ export const CommissionManagement: React.FC<CommissionManagementProps> = ({
                   </label>
                   <select
                     value={formData.NhanVienID}
-                    onChange={(e) => setFormData({ ...formData, NhanVienID: e.target.value })}
+                    onChange={(e) => changeForm({ NhanVienID: e.target.value })}
                     className="w-full px-3 py-2 border border-stone-200 rounded-lg focus:ring-1 focus:ring-[#bf954f] bg-white"
                   >
                     {staffList.map((s) => (
@@ -617,34 +647,41 @@ export const CommissionManagement: React.FC<CommissionManagementProps> = ({
                 <div className="col-span-2">
                   <label className="block font-semibold text-stone-700 mb-1">Nội dung công việc / Tên show cưới <span className="text-rose-500">*</span></label>
                   {formData.LoaiKhoan === 'Tiền Show' ? <>
-                    <select required value={customShowTask ? 'Khác' : formData.NoiDung} onChange={(e) => {
-                      const fees: Record<string, number> = {'MK đám hỏi, rước dâu, nhà thờ':800000,'MK cô dâu Đám cưới':1000000,'MK chụp cổng 1c':300000,'MK chụp cổng 2c':500000,'MK tiệc tại tiệm':300000,'MK tiệc tại nhà khách':300000,'MK bà sui':500000,'Chụp TT Máy lẻ':1200000,'Chụp TT máy Tặng':500000,'Chụp PS máy Lẻ':2000000,'Chụp PS Kèm Máy TT':1500000,'Quay PS':3500000,'Quay TT':2500000};
-                      const value=e.target.value; setCustomShowTask(value==='Khác'); setFormData(prev=>({...prev,NoiDung:value==='Khác'?'':value,SoTienHoaHong:fees[value]??prev.SoTienHoaHong}));
+                    <select required={!customShowTask} disabled={!rules} value={customShowTask ? 'Khác' : formData.CongViecID} onChange={(e) => {
+                      const id = e.target.value;
+                      const rule = ruleOf(id);
+                      setCustomShowTask(id === 'Khác');
+                      changeForm({ CongViecID: rule?.id || '', NoiDung: rule?.label || '', SoTienHoaHong: 0 }, true);
                     }} className="w-full px-3 py-2 border border-stone-200 rounded-lg bg-white">
-                      <option value="">-- Chọn công việc --</option>
-                      <option value="MK đám hỏi, rước dâu, nhà thờ">MK đám hỏi, rước dâu, nhà thờ — 800.000đ</option>
-                      <option value="MK cô dâu Đám cưới">MK cô dâu Đám cưới — 1.000.000đ</option>
-                      <option value="MK chụp cổng 1c">MK chụp cổng 1c — 300.000đ</option>
-                      <option value="MK chụp cổng 2c">MK chụp cổng 2c — 500.000đ</option>
-                      <option value="MK tiệc tại tiệm">MK tiệc tại tiệm — 300.000đ</option>
-                      <option value="MK tiệc tại nhà khách">MK tiệc tại nhà khách — 300.000đ</option>
-                      <option value="MK bà sui">MK bà sui — 500.000đ</option>
-                      <option value="Chụp TT Máy lẻ">Chụp TT Máy lẻ — 1.200.000đ</option>
-                      <option value="Chụp TT máy Tặng">Chụp TT máy Tặng — 500.000đ</option>
-                      <option value="Chụp PS máy Lẻ">Chụp PS máy Lẻ — 2.000.000đ</option>
-                      <option value="Chụp PS Kèm Máy TT">Chụp PS Kèm Máy TT — 1.500.000đ</option>
-                      <option value="Quay PS">Quay PS — 3.500.000đ</option><option value="Quay TT">Quay TT — 2.500.000đ</option><option value="Khác">Khác (tự nhập)</option>
+                      <option value="">{rules ? '-- Chọn công việc --' : 'Đang tải bảng giá...'}</option>
+                      {rules && formData.CongViecID && !activeRule && <option value={formData.CongViecID}>Công việc đã xóa khỏi bảng</option>}
+                      {usableRules('Tiền Show').map((rule) => (
+                        <option key={rule.id} value={rule.id}>{rule.label}{rule.price > 0 ? ` — ${formatNumber(rule.price)}đ` : ''}</option>
+                      ))}
+                      <option value="Khác">Khác (tự nhập)</option>
                     </select>
-                    {customShowTask && <input type="text" required value={formData.NoiDung} onChange={e=>setFormData(prev=>({...prev,NoiDung:e.target.value}))} placeholder="Nhập nội dung công việc khác" className="mt-2 w-full px-3 py-2 border border-stone-200 rounded-lg" />}
+                    {(customShowTask || (editingCommission && formData.CongViecID)) && <input type="text" required value={formData.NoiDung} onChange={e=>setFormData(prev=>({...prev,NoiDung:e.target.value}))} placeholder="Nhập nội dung công việc" className="mt-2 w-full px-3 py-2 border border-stone-200 rounded-lg" />}
                   </> : <input type="text" required value={formData.NoiDung} onChange={e=>setFormData({...formData,NoiDung:e.target.value})} placeholder="VD: Tên hợp đồng / khách hàng" className="w-full px-3 py-2 border border-stone-200 rounded-lg" />}
+                  {!rules && rulesError && <p className="mt-2 text-rose-700">{rulesError} <button type="button" onClick={retryRules} className="font-bold underline">Tải lại</button></p>}
                 </div>
+
+                {formData.LoaiKhoan === 'Hoa Hồng' && (
+                  <div className="col-span-2">
+                    <label className="block font-semibold text-stone-700 mb-1">Cách tính hoa hồng</label>
+                    <select value={formData.CongViecID} disabled={!rules} onChange={(e) => changeForm({ CongViecID: e.target.value }, true)} className="w-full px-3 py-2 border border-stone-200 rounded-lg bg-white">
+                      {rules && formData.CongViecID && !activeRule && <option value={formData.CongViecID}>Loại đã xóa khỏi bảng</option>}
+                      {usableRules('Hoa Hồng').map((rule) => <option key={rule.id} value={rule.id}>{rule.label}</option>)}
+                      <option value="">Khác (tự nhập tỷ lệ)</option>
+                    </select>
+                  </div>
+                )}
 
                 <div>
                   <label className="block font-semibold text-stone-700 mb-1">Ngày thực hiện</label>
                   <input
                     type="date"
                     value={formData.Ngay}
-                    onChange={(e) => setFormData({ ...formData, Ngay: e.target.value })}
+                    onChange={(e) => changeForm({ Ngay: e.target.value })}
                     className="w-full px-3 py-2 border border-stone-200 rounded-lg focus:ring-1 focus:ring-[#bf954f]"
                   />
                 </div>
@@ -664,10 +701,11 @@ export const CommissionManagement: React.FC<CommissionManagementProps> = ({
                     <label className="block font-semibold text-stone-700 mb-1">Tỷ Lệ Hoa Hồng (%)</label>
                     <input
                       type="number"
+                      disabled={!!formData.CongViecID}
                       min="0"
                       max="100"
                       step="0.5"
-                      value={formData.TyLeHoaHong}
+                      value={formData.CongViecID && formData.DoanhThu > 0 ? Math.round((formData.SoTienHoaHong / formData.DoanhThu) * 10000) / 100 : formData.TyLeHoaHong}
                       onChange={(e) => setFormData({ ...formData, TyLeHoaHong: Number(e.target.value) })}
                       className="w-full px-3 py-2 border border-stone-200 rounded-lg focus:ring-1 focus:ring-[#bf954f]"
                     />
@@ -679,7 +717,7 @@ export const CommissionManagement: React.FC<CommissionManagementProps> = ({
                     <label className="block font-semibold text-stone-700 mb-1">Doanh Thu Hợp Đồng (VNĐ)</label>
                     <MoneyInput
                       value={Number(formData.DoanhThu) || 0}
-                      onValueChange={(value) => setFormData((prev) => ({ ...prev, DoanhThu: value }))}
+                      onValueChange={(value) => changeForm({ DoanhThu: value }, true)}
                       placeholder="VD: 20.000.000"
                       className="w-full px-3 py-2 border border-stone-200 rounded-lg focus:ring-1 focus:ring-[#bf954f]"
                     />
@@ -772,8 +810,15 @@ export const CommissionManagement: React.FC<CommissionManagementProps> = ({
               </div>
 
               {/* Amount preview */}
-              <div className="p-3 bg-[#FAF8F5] rounded-xl border border-[#E7DFD5] flex items-center justify-between">
-                <span className="text-stone-600 font-medium">Số tiền ghi nhận:</span>
+              <div className="p-3 bg-[#FAF8F5] rounded-xl border border-[#E7DFD5] flex items-center justify-between gap-3">
+                <span className="text-stone-600 font-medium">
+                  Số tiền ghi nhận:
+                  {activeRule && (
+                    <span className="block text-[11px] font-normal text-stone-500">
+                      {activeResult?.amount === computedAmount ? activeResult.explain : 'Khác công thức hiện tại'}
+                    </span>
+                  )}
+                </span>
                 <span className="text-base font-bold font-mono text-[#a97d3e]">
                   {formatNumber(computedAmount)} VNĐ
                 </span>

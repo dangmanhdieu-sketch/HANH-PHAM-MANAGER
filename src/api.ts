@@ -1,3 +1,4 @@
+import type { IncomeRule, IncomeRuleTable } from './utils/incomeRules';
 import type {
   NhanVien,
   ChamCong,
@@ -560,6 +561,7 @@ export const api = {
       DoanhThu?: number;
       TyLeHoaHong?: number;
       SoTienHoaHong?: number;
+      CongViecID?: string;
       AnhChungTu?: string;
       GhiChu?: string;
       TaoBoi?: string;
@@ -575,7 +577,7 @@ export const api = {
       );
     },
 
-    async update(id: string, data: { NhanVienID: string; Ngay: string; NoiDung: string; ChiNhanh?: 'HP_DONG_XOAI' | 'HP_BINH_LONG'; LoaiKhoan?: string; DoanhThu?: number; TyLeHoaHong?: number; SoTienHoaHong?: number; GhiChu?: string; TrangThaiThanhToan?: string; PhuongThucThanhToan?: string }): Promise<{ message: string; hoahong: HoaHong }> {
+    async update(id: string, data: { NhanVienID: string; Ngay: string; NoiDung: string; ChiNhanh?: 'HP_DONG_XOAI' | 'HP_BINH_LONG'; LoaiKhoan?: string; DoanhThu?: number; TyLeHoaHong?: number; SoTienHoaHong?: number; CongViecID?: string; GhiChu?: string; TrangThaiThanhToan?: string; PhuongThucThanhToan?: string }): Promise<{ message: string; hoahong: HoaHong }> {
       return request(`/api/hoahong/${encodeURIComponent(id)}`, { method: 'PUT', body: JSON.stringify(data) });
     },
 
@@ -807,6 +809,14 @@ export const api = {
       return request<SystemConfig>(
         '/api/config'
       );
+    },
+
+    async getIncomeRules(): Promise<IncomeRuleTable> {
+      return request<IncomeRuleTable>('/api/cong-thuc');
+    },
+
+    async updateIncomeRules(rules: IncomeRule[], version: number): Promise<IncomeRuleTable> {
+      return request<IncomeRuleTable>('/api/cong-thuc', { method: 'PUT', body: JSON.stringify({ rules, version }) });
     },
 
     // -------------------------------------------------------
