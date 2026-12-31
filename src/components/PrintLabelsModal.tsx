@@ -29,13 +29,13 @@ export const PrintLabelsModal: React.FC<Props> = ({ items, onClose }) => {
 
   const changePreset = (presetId: string) => {
     const next = LABEL_PRESETS.find(p => p.id === presetId) || LABEL_PRESETS[0];
-    setSettings({ presetId: next.id, protocol: next.protocol });
+    setSettings({ ...settings, presetId: next.id, protocol: next.protocol });
   };
 
-  const printBluetooth = async (chooseDevice: boolean) => {
+  const printBluetooth = async (chooseDevice: boolean, onlyFirst = false) => {
     setBusy(true); setError(''); setMessage('Đang kết nối máy in...');
     try {
-      const count = await printLabelsBluetooth(items, settings, {
+      const count = await printLabelsBluetooth(onlyFirst ? items.slice(0, 1) : items, settings, {
         chooseDevice,
         onProgress: (done, total) => setMessage(`Đang in tem ${done}/${total}...`),
       });
@@ -81,12 +81,22 @@ export const PrintLabelsModal: React.FC<Props> = ({ items, onClose }) => {
             <option value="tspl">TSPL (một số máy in tem khác)</option>
           </select>
         </label>}
+        {bluetooth && settings.protocol === 'escpos' && <div className="mt-3 grid grid-cols-2 gap-2">
+          <label className="block text-xs font-semibold text-stone-600">Dịch xuống (mm)
+            <input type="number" inputMode="decimal" min={0} max={40} step={0.5} value={settings.offsetTopMm || 0} onChange={e => setSettings({ ...settings, offsetTopMm: Math.min(40, Math.max(0, Number(e.target.value) || 0)) })} className="mt-1 w-full rounded-lg border p-3 text-sm" />
+          </label>
+          <label className="block text-xs font-semibold text-stone-600">Dịch ngang (mm)
+            <input type="number" inputMode="decimal" min={-10} max={10} step={0.5} value={settings.offsetLeftMm || 0} onChange={e => setSettings({ ...settings, offsetLeftMm: Math.min(10, Math.max(-10, Number(e.target.value) || 0)) })} className="mt-1 w-full rounded-lg border p-3 text-sm" />
+          </label>
+          <p className="col-span-2 text-[11px] text-stone-500">Tem in tràn lên khe hở phía trên: tăng "Dịch xuống" bằng đúng đoạn bị tràn. Bị lệch trái: nhập số dương ở "Dịch ngang", lệch phải: số âm. App nhớ số này cho lần sau.</p>
+        </div>}
 
         <div className="mt-4 space-y-2">
           {bluetooth && <>
             <button type="button" disabled={busy} onClick={() => void printBluetooth(false)} className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-stone-900 px-3 py-3 text-sm font-bold text-white disabled:opacity-50">
               <Bluetooth size={16} /> {printerName ? `In ngay qua ${printerName}` : 'Kết nối máy in PUTY & in'}
             </button>
+            {items.length > 1 && <button type="button" disabled={busy} onClick={() => void printBluetooth(false, true)} className="w-full rounded-lg border px-3 py-2 text-xs font-semibold text-stone-600 disabled:opacity-50">In thử 1 tem để căn chỉnh</button>}
             {busy && <button type="button" onClick={() => cancelPrinting()} className="w-full rounded-lg bg-rose-600 px-3 py-3 text-sm font-bold text-white">Dừng in</button>}
             {printerName && <button type="button" disabled={busy} onClick={() => void printBluetooth(true)} className="w-full rounded-lg border px-3 py-2 text-xs font-semibold text-stone-600 disabled:opacity-50">Chọn máy in khác</button>}
           </>}

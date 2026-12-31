@@ -17,14 +17,18 @@ export type PrinterProtocol = 'escpos' | 'tspl';
 export type LabelPreset = { id: string; label: string; widthMm: number; heightMm: number; protocol: PrinterProtocol };
 
 export const LABEL_PRESETS: LabelPreset[] = [
-  { id: 'tag30x20', label: 'Tem dán 30 × 20mm (PUTY PT-51DC)', widthMm: 30, heightMm: 20, protocol: 'escpos' },
+  { id: 'tag40x30', label: 'Tem dán 40 × 30mm', widthMm: 40, heightMm: 30, protocol: 'escpos' },
+  { id: 'tag30x20', label: 'Tem dán 30 × 20mm', widthMm: 30, heightMm: 20, protocol: 'escpos' },
+  { id: 'tag50x30', label: 'Tem dán 50 × 30mm', widthMm: 50, heightMm: 30, protocol: 'escpos' },
+  { id: 'tag50x50', label: 'Tem dán 50 × 50mm', widthMm: 50, heightMm: 50, protocol: 'escpos' },
   { id: 'roll58', label: 'Giấy cuộn 58mm (máy in hóa đơn)', widthMm: 48, heightMm: 40, protocol: 'escpos' },
-  { id: 'tag50x30', label: 'Tem dán 50 × 30mm', widthMm: 50, heightMm: 30, protocol: 'tspl' },
-  { id: 'tag40x30', label: 'Tem dán 40 × 30mm', widthMm: 40, heightMm: 30, protocol: 'tspl' },
-  { id: 'tag50x50', label: 'Tem dán 50 × 50mm', widthMm: 50, heightMm: 50, protocol: 'tspl' },
 ];
 
-export type PrinterSettings = { presetId: string; protocol: PrinterProtocol };
+/** offsetTopMm: dịch nội dung xuống so với chỗ giấy đang dừng; offsetLeftMm: dịch sang phải (âm là sang trái). */
+export type PrinterSettings = { presetId: string; protocol: PrinterProtocol; offsetTopMm?: number; offsetLeftMm?: number };
+const LABEL_GAP_MM = 2;
+const HEAD_DOTS = 384; // đầu in 48mm của máy khổ 58mm (PT-51DC)
+const clampNum = (value: unknown, min: number, max: number) => { const n = Number(value); return Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : 0; };
 // v2: bản v1 mặc định TSPL cho tem 30×20, máy PT-51DC không hiểu và in ra chữ lạ liên tục.
 const SETTINGS_KEY = 'hp.labelPrinter.v2';
 const DOTS_PER_MM = 8; // 203 dpi, chuẩn của máy in nhiệt PUTY
@@ -34,7 +38,7 @@ export const loadPrinterSettings = (): PrinterSettings => {
     const raw = JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}');
     const preset = LABEL_PRESETS.find(p => p.id === raw?.presetId) || LABEL_PRESETS[0];
     const protocol: PrinterProtocol = raw?.protocol === 'tspl' || raw?.protocol === 'escpos' ? raw.protocol : preset.protocol;
-    return { presetId: preset.id, protocol };
+    return { presetId: preset.id, protocol, offsetTopMm: clampNum(raw?.offsetTopMm, 0, 40), offsetLeftMm: clampNum(raw?.offsetLeftMm, -10, 10) };
   } catch {
     return { presetId: LABEL_PRESETS[0].id, protocol: LABEL_PRESETS[0].protocol };
   }
@@ -76,44 +80,32 @@ export const renderLabelCanvas = async (item: LabelItem, preset: LabelPreset) =>
   const meta = [item.category, item.size ? 'Size ' + item.size : ''].filter(Boolean).join(' · ');
   const landscape = width / height > 1.25;
 
-  if (landscape && preset.heightMm <= 25) {
-    // Tem nhỏ 30×20mm: QR trái, bên phải là mã chia 2 dòng chữ to để dễ đọc.
+  if (landscape) {
+    // Tem ngang (30×20, 40×30, 50×30): QR trái, bên phải là mã chia 2 dòng chữ to.
     const m = DOTS_PER_MM;
-    const qrSize = height - m * 3;
+    const qrSize = Math.round(Math.min(height - m * 3, width * 0.55));
     const qrUrl = await QRCode.toDataURL(item.qrCode, { width: qrSize, margin: 0, errorCorrectionLevel: 'M' });
     const qrTop = Math.round((height - qrSize) / 2);
     ctx.drawImage(await loadImage(qrUrl), m, qrTop, qrSize, qrSize);
     const x = m * 2 + qrSize;
     const textWidth = width - x - Math.round(m / 2);
+    // Cỡ chữ gốc thiết kế cho tem 30×20 (cột chữ ~88 điểm, cao 160 điểm), phóng theo tem lớn hơn.
+    const k = Math.max(1, Math.min(qrSize / 136, textWidth / 88));
+    const px = (n: number) => Math.round(n * k);
     const [head, ...rest] = String(item.name || item.qrCode).split('-');
     const tail = rest.join('-');
     ctx.textAlign = 'left'; ctx.textBaseline = 'top';
-    ctx.font = 'bold 13px Arial, sans-serif';
+    ctx.font = `bold ${px(13)}px Arial, sans-serif`;
     ctx.fillText(fitText(ctx, 'HẠNH PHẠM', textWidth), x, qrTop);
-    ctx.font = 'bold 22px Arial, sans-serif';
-    ctx.fillText(fitText(ctx, tail ? head : '', textWidth), x, qrTop + 22);
-    ctx.font = 'bold 34px Arial, sans-serif';
-    ctx.fillText(fitText(ctx, tail || head, textWidth), x, qrTop + 48);
-    if (item.size) {
-      ctx.font = 'bold 15px Arial, sans-serif';
-      ctx.fillText(fitText(ctx, 'Size ' + item.size, textWidth), x, qrTop + qrSize - 15);
+    ctx.font = `bold ${px(22)}px Arial, sans-serif`;
+    ctx.fillText(fitText(ctx, tail ? head : '', textWidth), x, qrTop + px(22));
+    ctx.font = `bold ${px(34)}px Arial, sans-serif`;
+    ctx.fillText(fitText(ctx, tail || head, textWidth), x, qrTop + px(48));
+    const bottom = item.size ? 'Size ' + item.size : (k > 1.15 ? String(item.category || '') : '');
+    if (bottom) {
+      ctx.font = `bold ${px(15)}px Arial, sans-serif`;
+      ctx.fillText(fitText(ctx, bottom, textWidth), x, qrTop + qrSize - px(15));
     }
-  } else if (landscape) {
-    // Tem ngang: QR bên trái, chữ bên phải.
-    const qrSize = height - pad * 2;
-    const qrUrl = await QRCode.toDataURL(item.qrCode, { width: qrSize, margin: 0, errorCorrectionLevel: 'M' });
-    ctx.drawImage(await loadImage(qrUrl), pad, pad, qrSize, qrSize);
-    const x = pad * 2 + qrSize;
-    const textWidth = width - x - pad;
-    ctx.textAlign = 'left'; ctx.textBaseline = 'top';
-    ctx.font = 'bold 16px Arial, sans-serif';
-    ctx.fillText(fitText(ctx, 'HẠNH PHẠM', textWidth), x, pad);
-    ctx.font = 'bold 26px Arial, sans-serif';
-    ctx.fillText(fitText(ctx, item.name || item.qrCode, textWidth), x, pad + 30);
-    ctx.font = '18px Arial, sans-serif';
-    if (meta) ctx.fillText(fitText(ctx, meta, textWidth), x, pad + 68);
-    ctx.font = 'bold 18px monospace';
-    ctx.fillText(fitText(ctx, item.qrCode, textWidth), x, height - pad - 20);
   } else {
     // Tem dọc / giấy cuộn: chữ trên, QR giữa, mã dưới.
     ctx.textAlign = 'center'; ctx.textBaseline = 'top';
@@ -161,23 +153,38 @@ const concat = (parts: Uint8Array[]) => {
 };
 const ascii = (text: string) => new TextEncoder().encode(text);
 
+const feedDots = (dots: number) => {
+  const parts: Uint8Array[] = [];
+  for (let left = Math.round(dots); left > 0; left -= 255) parts.push(new Uint8Array([0x1b, 0x4a, Math.min(255, left)]));
+  return parts;
+};
+
+/** Đặt tem vào giữa đầu in 48mm: máy bỏ qua lệnh căn giữa với ảnh, tem 40mm sẽ bị lệch trái. */
+const padToHead = (canvas: HTMLCanvasElement, offsetLeftMm = 0) => {
+  if (canvas.width >= HEAD_DOTS) return canvas;
+  const padded = document.createElement('canvas');
+  padded.width = HEAD_DOTS; padded.height = canvas.height;
+  const ctx = padded.getContext('2d')!;
+  ctx.fillStyle = '#FFFFFF'; ctx.fillRect(0, 0, padded.width, padded.height);
+  const x = Math.round((HEAD_DOTS - canvas.width) / 2 + offsetLeftMm * DOTS_PER_MM);
+  ctx.drawImage(canvas, Math.min(HEAD_DOTS - canvas.width, Math.max(0, x)), 0);
+  return padded;
+};
+
 /** ESC/POS: in ảnh bằng lệnh GS v 0, chia thành dải nhỏ để máy không tràn bộ đệm. */
-export const buildEscPos = (canvas: HTMLCanvasElement, preset?: LabelPreset) => {
+export const buildEscPos = (canvas: HTMLCanvasElement, options: { leadDots?: number; trailDots?: number; roll?: boolean } = {}) => {
   const { bits, bytesPerRow, height } = toMonochrome(canvas);
-  // ESC @ (khởi tạo), FS . (tắt chế độ chữ Hán), căn giữa.
-  const parts: Uint8Array[] = [new Uint8Array([0x1b, 0x40, 0x1c, 0x2e]), new Uint8Array([0x1b, 0x61, 0x01])];
+  // ESC @ (khởi tạo), FS . (tắt chế độ chữ Hán).
+  const parts: Uint8Array[] = [new Uint8Array([0x1b, 0x40, 0x1c, 0x2e])];
+  parts.push(...feedDots(options.leadDots || 0));
   const band = 64;
   for (let y = 0; y < height; y += band) {
     const rows = Math.min(band, height - y);
     parts.push(new Uint8Array([0x1d, 0x76, 0x30, 0x00, bytesPerRow & 0xff, bytesPerRow >> 8, rows & 0xff, rows >> 8]));
     parts.push(bits.subarray(y * bytesPerRow, (y + rows) * bytesPerRow));
   }
-  if (preset && preset.id.startsWith('tag')) {
-    // Tem dán: đẩy thêm đúng phần khe hở (~2mm) để tem sau bắt đầu đúng chỗ.
-    const pitch = Math.round((preset.heightMm + 2) * DOTS_PER_MM);
-    const feed = Math.max(0, Math.min(255, pitch - height));
-    if (feed) parts.push(new Uint8Array([0x1b, 0x4a, feed]));
-  } else parts.push(new Uint8Array([0x1b, 0x64, 0x04])); // giấy cuộn: đẩy 4 dòng để xé
+  if (options.roll) parts.push(new Uint8Array([0x1b, 0x64, 0x04])); // giấy cuộn: đẩy 4 dòng để xé
+  else parts.push(...feedDots(options.trailDots || 0));
   return concat(parts);
 };
 
@@ -267,7 +274,18 @@ export const printLabelsBluetooth = async (items: LabelItem[], settings: Printer
   for (let index = 0; index < items.length; index++) {
     const canvas = await renderLabelCanvas(items[index], preset);
     if (cancelRequested) throw new Error(CANCELLED);
-    const data = settings.protocol === 'tspl' ? buildTspl(canvas, preset) : buildEscPos(canvas, preset);
+    let data: Uint8Array;
+    if (settings.protocol === 'tspl') data = buildTspl(canvas, preset);
+    else if (preset.id === 'roll58') data = buildEscPos(padToHead(canvas, settings.offsetLeftMm), { roll: true });
+    else {
+      // Mỗi tem chiếm đúng một bước (cao tem + khe hở). Độ dịch trên chỉ đẩy giấy trước tem đầu,
+      // và tem cuối bù lại để lần in sau vẫn dừng đúng chỗ cũ (có thể bỏ trống 1 tem).
+      const pitch = Math.round((preset.heightMm + LABEL_GAP_MM) * DOTS_PER_MM);
+      const lead = Math.round((settings.offsetTopMm || 0) * DOTS_PER_MM) % pitch;
+      const last = index === items.length - 1;
+      const trail = last ? (((pitch - canvas.height - lead) % pitch) + pitch) % pitch : pitch - canvas.height;
+      data = buildEscPos(padToHead(canvas, settings.offsetLeftMm), { leadDots: index === 0 ? lead : 0, trailDots: trail });
+    }
     try { await send(characteristic, data); }
     catch (error: any) {
       if (cancelRequested) throw new Error(CANCELLED);
