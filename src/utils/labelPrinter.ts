@@ -26,7 +26,16 @@ export const LABEL_PRESETS: LabelPreset[] = [
  * pendingShiftMm: dịch lên (âm) / xuống (dương) một lần ở lần in tới. Máy dừng giấy đúng một
  *   bước tem sau mỗi lần in, nên chỉ cần đẩy giấy bù một lần là các lần sau đều khớp.
  */
-export type PrinterSettings = { presetId: string; protocol: PrinterProtocol; offsetLeftMm?: number; pendingShiftMm?: number };
+/** Cách đặt nội dung trên tem do người dùng kéo/phóng: cỡ (1 = mặc định) và dịch (mm). */
+export type LabelLayout = { scale: number; dx: number; dy: number };
+export const DEFAULT_LAYOUT: LabelLayout = { scale: 1, dx: 0, dy: 0 };
+export type PrinterSettings = { presetId: string; protocol: PrinterProtocol; offsetLeftMm?: number; pendingShiftMm?: number; layouts?: Record<string, LabelLayout> };
+export const clampLayout = (value: any): LabelLayout => ({
+  scale: Math.min(1.6, Math.max(0.5, Number(value?.scale) || 1)),
+  dx: Math.min(20, Math.max(-20, Number(value?.dx) || 0)),
+  dy: Math.min(20, Math.max(-20, Number(value?.dy) || 0)),
+});
+export const layoutOf = (settings: PrinterSettings) => clampLayout(settings.layouts?.[settings.presetId] || DEFAULT_LAYOUT);
 // Theo trang hỗ trợ của PUTY: giấy tem PUTY có khe 3mm; giấy kẹp sát mép phải khay.
 // PT-51DC chỉ hỗ trợ ESC/POS và không có lệnh dò khe công bố, nên app đi đúng một bước
 // (cao tem + 3mm) mỗi tem để không trôi dần.
@@ -42,7 +51,8 @@ export const loadPrinterSettings = (): PrinterSettings => {
     const raw = JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}');
     const preset = LABEL_PRESETS.find(p => p.id === raw?.presetId) || LABEL_PRESETS[0];
     const protocol: PrinterProtocol = 'escpos'; // PT-51DC chỉ hỗ trợ ESC/POS
-    return { presetId: preset.id, protocol, offsetLeftMm: clampNum(raw?.offsetLeftMm, -10, 10), pendingShiftMm: clampNum(raw?.pendingShiftMm, -40, 40) };
+    return { presetId: preset.id, protocol, offsetLeftMm: clampNum(raw?.offsetLeftMm, -10, 10), pendingShiftMm: clampNum(raw?.pendingShiftMm, -40, 40),
+      layouts: Object.fromEntries(LABEL_PRESETS.filter(p => raw?.layouts?.[p.id]).map(p => [p.id, clampLayout(raw.layouts[p.id])])) };
   } catch {
     return { presetId: LABEL_PRESETS[0].id, protocol: LABEL_PRESETS[0].protocol };
   }
@@ -70,7 +80,7 @@ const fitText = (ctx: CanvasRenderingContext2D, text: string, maxWidth: number) 
 };
 
 /** Vẽ một tem trắng đen đúng kích thước điểm in của máy (8 điểm/mm). */
-export const renderLabelCanvas = async (item: LabelItem, preset: LabelPreset) => {
+export const renderLabelCanvas = async (item: LabelItem, preset: LabelPreset, layout: LabelLayout = DEFAULT_LAYOUT) => {
   const width = Math.round(preset.widthMm * DOTS_PER_MM);
   const height = Math.round(preset.heightMm * DOTS_PER_MM);
   const canvas = document.createElement('canvas');
@@ -127,7 +137,18 @@ export const renderLabelCanvas = async (item: LabelItem, preset: LabelPreset) =>
       ctx.fillText(fitText(ctx, meta, width - pad * 2), width / 2, qrTop + qrSize + 36);
     }
   }
-  return canvas;
+  const { scale, dx, dy } = clampLayout(layout);
+  if (scale === 1 && !dx && !dy) return canvas;
+  // Phóng/thu quanh tâm tem rồi dịch, giống hệt khung xem trước (CSS translate + scale).
+  const out = document.createElement('canvas');
+  out.width = width; out.height = height;
+  const octx = out.getContext('2d')!;
+  octx.fillStyle = '#FFFFFF'; octx.fillRect(0, 0, width, height);
+  octx.imageSmoothingEnabled = false;
+  octx.translate(width / 2 + dx * DOTS_PER_MM, height / 2 + dy * DOTS_PER_MM);
+  octx.scale(scale, scale);
+  octx.drawImage(canvas, -width / 2, -height / 2);
+  return out;
 };
 
 /** Chuyển canvas thành ma trận 1 bit (1 = điểm đen), mỗi hàng đệm đủ byte. */
@@ -280,7 +301,7 @@ export const printLabelsBluetooth = async (items: LabelItem[], settings: Printer
   cancelRequested = false;
   let characteristic = await connect(!!options.chooseDevice);
   for (let index = 0; index < items.length; index++) {
-    const canvas = await renderLabelCanvas(items[index], preset);
+    const canvas = await renderLabelCanvas(items[index], preset, layoutOf(settings));
     if (cancelRequested) throw new Error(CANCELLED);
     let data: Uint8Array;
     if (settings.protocol === 'tspl') data = buildTspl(canvas, preset);
@@ -316,7 +337,7 @@ export const labelFiles = async (items: LabelItem[], settings: PrinterSettings) 
   const preset = presetOf(settings);
   const files: File[] = [];
   for (const item of items) {
-    const canvas = await renderLabelCanvas(item, preset);
+    const canvas = await renderLabelCanvas(item, preset, layoutOf(settings));
     // Phóng to để app máy in co lại vẫn nét.
     const scale = canvas.width < 320 ? 4 : 2;
     const big = document.createElement('canvas');
