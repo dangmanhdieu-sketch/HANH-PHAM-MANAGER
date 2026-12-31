@@ -24,8 +24,13 @@ export const LABEL_PRESETS: LabelPreset[] = [
   { id: 'roll58', label: 'Giấy cuộn 58mm (máy in hóa đơn)', widthMm: 48, heightMm: 40, protocol: 'escpos' },
 ];
 
-/** offsetTopMm: dịch nội dung xuống so với chỗ giấy đang dừng; offsetLeftMm: dịch sang phải (âm là sang trái). */
-export type PrinterSettings = { presetId: string; protocol: PrinterProtocol; offsetTopMm?: number; offsetLeftMm?: number };
+/**
+ * offsetLeftMm: dịch nội dung sang phải (âm là sang trái), áp dụng cho mọi lần in.
+ * pendingShiftMm: dịch lên (âm) / xuống (dương) một lần ở lần in tới. Máy dừng giấy đúng một
+ *   bước tem sau mỗi lần in, nên chỉ cần đẩy giấy bù một lần là các lần sau đều khớp.
+ * autoGap: máy tự dò khe tem bằng lệnh GS FF, không cần căn tay.
+ */
+export type PrinterSettings = { presetId: string; protocol: PrinterProtocol; offsetLeftMm?: number; pendingShiftMm?: number; autoGap?: boolean };
 const LABEL_GAP_MM = 2;
 const HEAD_DOTS = 384; // đầu in 48mm của máy khổ 58mm (PT-51DC)
 const clampNum = (value: unknown, min: number, max: number) => { const n = Number(value); return Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : 0; };
@@ -38,7 +43,7 @@ export const loadPrinterSettings = (): PrinterSettings => {
     const raw = JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}');
     const preset = LABEL_PRESETS.find(p => p.id === raw?.presetId) || LABEL_PRESETS[0];
     const protocol: PrinterProtocol = raw?.protocol === 'tspl' || raw?.protocol === 'escpos' ? raw.protocol : preset.protocol;
-    return { presetId: preset.id, protocol, offsetTopMm: clampNum(raw?.offsetTopMm, 0, 40), offsetLeftMm: clampNum(raw?.offsetLeftMm, -10, 10) };
+    return { presetId: preset.id, protocol, offsetLeftMm: clampNum(raw?.offsetLeftMm, -10, 10), pendingShiftMm: clampNum(raw?.pendingShiftMm, -40, 40), autoGap: raw?.autoGap === true };
   } catch {
     return { presetId: LABEL_PRESETS[0].id, protocol: LABEL_PRESETS[0].protocol };
   }
@@ -172,10 +177,13 @@ const padToHead = (canvas: HTMLCanvasElement, offsetLeftMm = 0) => {
 };
 
 /** ESC/POS: in ảnh bằng lệnh GS v 0, chia thành dải nhỏ để máy không tràn bộ đệm. */
-export const buildEscPos = (canvas: HTMLCanvasElement, options: { leadDots?: number; trailDots?: number; roll?: boolean } = {}) => {
+const GS_FF = new Uint8Array([0x1d, 0x0c]); // ESC/POS: đẩy giấy tới đầu tem kế tiếp (máy có cảm biến khe)
+
+export const buildEscPos = (canvas: HTMLCanvasElement, options: { leadDots?: number; trailDots?: number; roll?: boolean; gapBefore?: boolean; gapAfter?: boolean } = {}) => {
   const { bits, bytesPerRow, height } = toMonochrome(canvas);
   // ESC @ (khởi tạo), FS . (tắt chế độ chữ Hán).
   const parts: Uint8Array[] = [new Uint8Array([0x1b, 0x40, 0x1c, 0x2e])];
+  if (options.gapBefore) parts.push(GS_FF);
   parts.push(...feedDots(options.leadDots || 0));
   const band = 64;
   for (let y = 0; y < height; y += band) {
@@ -184,6 +192,7 @@ export const buildEscPos = (canvas: HTMLCanvasElement, options: { leadDots?: num
     parts.push(bits.subarray(y * bytesPerRow, (y + rows) * bytesPerRow));
   }
   if (options.roll) parts.push(new Uint8Array([0x1b, 0x64, 0x04])); // giấy cuộn: đẩy 4 dòng để xé
+  else if (options.gapAfter) parts.push(GS_FF);
   else parts.push(...feedDots(options.trailDots || 0));
   return concat(parts);
 };
@@ -278,13 +287,17 @@ export const printLabelsBluetooth = async (items: LabelItem[], settings: Printer
     if (settings.protocol === 'tspl') data = buildTspl(canvas, preset);
     else if (preset.id === 'roll58') data = buildEscPos(padToHead(canvas, settings.offsetLeftMm), { roll: true });
     else {
-      // Mỗi tem chiếm đúng một bước (cao tem + khe hở). Độ dịch trên chỉ đẩy giấy trước tem đầu,
-      // và tem cuối bù lại để lần in sau vẫn dừng đúng chỗ cũ (có thể bỏ trống 1 tem).
-      const pitch = Math.round((preset.heightMm + LABEL_GAP_MM) * DOTS_PER_MM);
-      const lead = Math.round((settings.offsetTopMm || 0) * DOTS_PER_MM) % pitch;
-      const last = index === items.length - 1;
-      const trail = last ? (((pitch - canvas.height - lead) % pitch) + pitch) % pitch : pitch - canvas.height;
-      data = buildEscPos(padToHead(canvas, settings.offsetLeftMm), { leadDots: index === 0 ? lead : 0, trailDots: trail });
+      const padded = padToHead(canvas, settings.offsetLeftMm);
+      if (settings.autoGap) data = buildEscPos(padded, { gapBefore: index === 0, gapAfter: true });
+      else {
+        // Mỗi tem chiếm đúng một bước (cao tem + khe hở), nên giấy luôn dừng cùng một chỗ trên tem.
+        // Dịch xuống d mm: đẩy giấy d mm trước tem đầu. Dịch lên u mm: đẩy (bước - u) mm,
+        // tức bỏ phần lớn một tem, chỉ một lần duy nhất.
+        const pitch = Math.round((preset.heightMm + LABEL_GAP_MM) * DOTS_PER_MM);
+        const shift = Math.round((settings.pendingShiftMm || 0) * DOTS_PER_MM);
+        const lead = ((shift % pitch) + pitch) % pitch;
+        data = buildEscPos(padded, { leadDots: index === 0 ? lead : 0, trailDots: pitch - canvas.height });
+      }
     }
     try { await send(characteristic, data); }
     catch (error: any) {

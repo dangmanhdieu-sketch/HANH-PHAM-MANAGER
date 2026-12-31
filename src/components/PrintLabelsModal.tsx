@@ -27,6 +27,14 @@ export const PrintLabelsModal: React.FC<Props> = ({ items, onClose }) => {
     return () => { active = false; };
   }, [items, preset]);
 
+  const shift = settings.pendingShiftMm || 0;
+  const left = settings.offsetLeftMm || 0;
+  const nudge = (dx: number, dy: number) => setSettings(current => ({
+    ...current,
+    offsetLeftMm: Math.min(10, Math.max(-10, (current.offsetLeftMm || 0) + dx)),
+    pendingShiftMm: Math.min(40, Math.max(-40, (current.pendingShiftMm || 0) + dy)),
+  }));
+
   const changePreset = (presetId: string) => {
     const next = LABEL_PRESETS.find(p => p.id === presetId) || LABEL_PRESETS[0];
     setSettings({ ...settings, presetId: next.id, protocol: next.protocol });
@@ -40,6 +48,8 @@ export const PrintLabelsModal: React.FC<Props> = ({ items, onClose }) => {
         onProgress: (done, total) => setMessage(`Đang in tem ${done}/${total}...`),
       });
       setPrinterName(connectedPrinterName());
+      // Độ dịch dọc chỉ dùng một lần: giấy đã được đẩy tới chỗ mới.
+      if (shift) setSettings(current => ({ ...current, pendingShiftMm: 0 }));
       setMessage(`Đã gửi ${count} tem tới máy in. Nếu máy in ra chữ lạ, bấm "Dừng in" hoặc tắt máy in, đổi "Kiểu lệnh máy in" rồi in thử 1 tem.`);
     } catch (e: any) {
       setMessage('');
@@ -68,7 +78,11 @@ export const PrintLabelsModal: React.FC<Props> = ({ items, onClose }) => {
           <button type="button" disabled={busy} onClick={onClose}><X /></button>
         </div>
 
-        {preview && <div className="mb-3 flex justify-center rounded-xl border border-dashed border-stone-300 bg-stone-50 p-3"><img src={preview} alt="Xem trước tem" className="max-h-56 border border-stone-200 bg-white" style={{ imageRendering: 'pixelated' }} /></div>}
+        {preview && <div className="mb-3 flex justify-center rounded-xl bg-stone-100 p-3">
+          <div className="relative w-full max-w-[260px] overflow-hidden rounded-lg border-2 border-dashed border-stone-400 bg-white" style={{ aspectRatio: `${preset.widthMm} / ${preset.heightMm}` }}>
+            <img src={preview} alt="Xem trước tem" className="absolute inset-0 h-full w-full transition-transform" style={{ imageRendering: 'pixelated', transform: `translate(${(left / preset.widthMm) * 100}%, ${(shift / preset.heightMm) * 100}%)` }} />
+          </div>
+        </div>}
 
         <label className="block text-xs font-semibold text-stone-600">Khổ giấy
           <select value={settings.presetId} onChange={e => changePreset(e.target.value)} className="mt-1 w-full rounded-lg border p-3 text-sm">
@@ -81,14 +95,30 @@ export const PrintLabelsModal: React.FC<Props> = ({ items, onClose }) => {
             <option value="tspl">TSPL (một số máy in tem khác)</option>
           </select>
         </label>}
-        {bluetooth && settings.protocol === 'escpos' && <div className="mt-3 grid grid-cols-2 gap-2">
-          <label className="block text-xs font-semibold text-stone-600">Dịch xuống (mm)
-            <input type="number" inputMode="decimal" min={0} max={40} step={0.5} value={settings.offsetTopMm || 0} onChange={e => setSettings({ ...settings, offsetTopMm: Math.min(40, Math.max(0, Number(e.target.value) || 0)) })} className="mt-1 w-full rounded-lg border p-3 text-sm" />
+        {bluetooth && settings.protocol === 'escpos' && preset.id !== 'roll58' && <div className="mt-3 rounded-xl border border-[#E7DFD5] p-3">
+          <p className="text-xs font-bold text-stone-700">Căn tem</p>
+          <label className="mt-2 flex items-start gap-2 text-xs text-stone-600">
+            <input type="checkbox" checked={!!settings.autoGap} onChange={e => setSettings({ ...settings, autoGap: e.target.checked })} className="mt-0.5" />
+            <span><b>Máy tự dò khe tem.</b> Bật lên rồi bấm "In thử 1 tem": nếu tem in vừa khít thì giữ nguyên, không phải căn nữa. Nếu máy chạy lố hoặc in lệch thì tắt đi và căn bằng các nút mũi tên bên dưới.</span>
           </label>
-          <label className="block text-xs font-semibold text-stone-600">Dịch ngang (mm)
-            <input type="number" inputMode="decimal" min={-10} max={10} step={0.5} value={settings.offsetLeftMm || 0} onChange={e => setSettings({ ...settings, offsetLeftMm: Math.min(10, Math.max(-10, Number(e.target.value) || 0)) })} className="mt-1 w-full rounded-lg border p-3 text-sm" />
-          </label>
-          <p className="col-span-2 text-[11px] text-stone-500">Tem in tràn lên khe hở phía trên: tăng "Dịch xuống" bằng đúng đoạn bị tràn. Bị lệch trái: nhập số dương ở "Dịch ngang", lệch phải: số âm. App nhớ số này cho lần sau.</p>
+          {!settings.autoGap && <>
+            <p className="mt-3 text-xs text-stone-600">Lần in vừa rồi, chữ bị lệch hướng nào thì bấm mũi tên <b>ngược lại</b>. Mỗi lần bấm là 1mm, khung xem trước ở trên dịch theo.</p>
+            <div className="mt-2 grid grid-cols-3 gap-2">
+              <span />
+              <button type="button" disabled={busy} onClick={() => nudge(0, -1)} className="rounded-lg border px-2 py-2 text-sm font-bold disabled:opacity-50">▲ Lên</button>
+              <span />
+              <button type="button" disabled={busy} onClick={() => nudge(-1, 0)} className="rounded-lg border px-2 py-2 text-sm font-bold disabled:opacity-50">◀ Trái</button>
+              <button type="button" disabled={busy} onClick={() => setSettings({ ...settings, pendingShiftMm: 0, offsetLeftMm: 0 })} className="rounded-lg border px-2 py-2 text-xs text-stone-500 disabled:opacity-50">Về giữa</button>
+              <button type="button" disabled={busy} onClick={() => nudge(1, 0)} className="rounded-lg border px-2 py-2 text-sm font-bold disabled:opacity-50">Phải ▶</button>
+              <span />
+              <button type="button" disabled={busy} onClick={() => nudge(0, 1)} className="rounded-lg border px-2 py-2 text-sm font-bold disabled:opacity-50">▼ Xuống</button>
+              <span />
+            </div>
+            <p className="mt-2 text-[11px] text-stone-500">
+              {shift < 0 ? `Lần in tới dịch lên ${-shift}mm (máy bỏ trống 1 tem để căn, chỉ một lần).` : shift > 0 ? `Lần in tới dịch xuống ${shift}mm (chỉ một lần).` : 'Dọc: giữ nguyên.'}
+              {' '}{left ? `Ngang: dịch ${left > 0 ? 'phải' : 'trái'} ${Math.abs(left)}mm, áp dụng cho mọi lần in.` : 'Ngang: giữa đầu in.'}
+            </p>
+          </>}
         </div>}
 
         <div className="mt-4 space-y-2">
