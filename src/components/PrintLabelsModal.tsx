@@ -50,7 +50,7 @@ export const PrintLabelsModal: React.FC<Props> = ({ items, onClose }) => {
       setPrinterName(connectedPrinterName());
       // Độ dịch dọc chỉ dùng một lần: giấy đã được đẩy tới chỗ mới.
       if (shift) setSettings(current => ({ ...current, pendingShiftMm: 0 }));
-      setMessage(`Đã gửi ${count} tem tới máy in. Nếu máy in ra chữ lạ, bấm "Dừng in" hoặc tắt máy in, đổi "Kiểu lệnh máy in" rồi in thử 1 tem.`);
+      setMessage(`Đã gửi ${count} tem tới máy in. Nếu máy in ra chữ lạ, bấm "Dừng in" hoặc tắt máy in, rồi báo lại cho quản trị app.`);
     } catch (e: any) {
       setMessage('');
       setError(e?.message || 'Không in được qua Bluetooth.');
@@ -84,31 +84,21 @@ export const PrintLabelsModal: React.FC<Props> = ({ items, onClose }) => {
           </div>
         </div>}
 
-        <label className="block text-xs font-semibold text-stone-600">Khổ giấy
-          <select value={settings.presetId} onChange={e => changePreset(e.target.value)} className="mt-1 w-full rounded-lg border p-3 text-sm">
-            {LABEL_PRESETS.map(p => <option key={p.id} value={p.id}>{p.label}</option>)}
-          </select>
-        </label>
-        {bluetooth && <label className="mt-3 block text-xs font-semibold text-stone-600">Kiểu lệnh máy in
-          <select value={settings.protocol} onChange={e => setSettings({ ...settings, protocol: e.target.value as PrinterProtocol })} className="mt-1 w-full rounded-lg border p-3 text-sm">
-            <option value="escpos">ESC/POS (PUTY PT-51DC, máy in hóa đơn)</option>
-            <option value="tspl">TSPL (một số máy in tem khác)</option>
-          </select>
-        </label>}
+        <p className="text-xs font-semibold text-stone-600">Khổ giấy</p>
+        <div className="mt-1 grid grid-cols-2 gap-2">
+          {LABEL_PRESETS.map(p => <button key={p.id} type="button" disabled={busy} onClick={() => changePreset(p.id)} className={`rounded-lg border p-3 text-sm font-bold disabled:opacity-50 ${p.id === settings.presetId ? 'border-[#A97D3E] bg-amber-50 text-[#805B2B]' : 'border-stone-200 text-stone-700'}`}>{p.widthMm} × {p.heightMm}mm</button>)}
+        </div>
         {bluetooth && settings.protocol === 'escpos' && preset.id !== 'roll58' && <div className="mt-3 rounded-xl border border-[#E7DFD5] p-3">
           <p className="text-xs font-bold text-stone-700">Căn tem</p>
-          <label className="mt-2 flex items-start gap-2 text-xs text-stone-600">
-            <input type="checkbox" checked={!!settings.autoGap} onChange={e => setSettings({ ...settings, autoGap: e.target.checked })} className="mt-0.5" />
-            <span><b>Máy tự dò khe tem.</b> Bật lên rồi bấm "In thử 1 tem": nếu tem in vừa khít thì giữ nguyên, không phải căn nữa. Nếu máy chạy lố hoặc in lệch thì tắt đi và căn bằng các nút mũi tên bên dưới.</span>
-          </label>
-          {!settings.autoGap && <>
+          <p className="mt-1 text-[11px] text-stone-500">Mỗi khi thay cuộn giấy: kẹp giấy sát mép phải khay, đóng nắp, chọn <b>Auto Calibration</b> (tự căn giấy) trên màn hình máy in để máy dừng đúng đầu tem, rồi mới bấm in.</p>
+          <>
             <p className="mt-3 text-xs text-stone-600">Lần in vừa rồi, chữ bị lệch hướng nào thì bấm mũi tên <b>ngược lại</b>. Mỗi lần bấm là 1mm, khung xem trước ở trên dịch theo.</p>
             <div className="mt-2 grid grid-cols-3 gap-2">
               <span />
               <button type="button" disabled={busy} onClick={() => nudge(0, -1)} className="rounded-lg border px-2 py-2 text-sm font-bold disabled:opacity-50">▲ Lên</button>
               <span />
               <button type="button" disabled={busy} onClick={() => nudge(-1, 0)} className="rounded-lg border px-2 py-2 text-sm font-bold disabled:opacity-50">◀ Trái</button>
-              <button type="button" disabled={busy} onClick={() => setSettings({ ...settings, pendingShiftMm: 0, offsetLeftMm: 0 })} className="rounded-lg border px-2 py-2 text-xs text-stone-500 disabled:opacity-50">Về giữa</button>
+              <button type="button" disabled={busy} onClick={() => setSettings({ ...settings, pendingShiftMm: 0, offsetLeftMm: 0 })} className="rounded-lg border px-2 py-2 text-xs text-stone-500 disabled:opacity-50">Mặc định</button>
               <button type="button" disabled={busy} onClick={() => nudge(1, 0)} className="rounded-lg border px-2 py-2 text-sm font-bold disabled:opacity-50">Phải ▶</button>
               <span />
               <button type="button" disabled={busy} onClick={() => nudge(0, 1)} className="rounded-lg border px-2 py-2 text-sm font-bold disabled:opacity-50">▼ Xuống</button>
@@ -116,9 +106,9 @@ export const PrintLabelsModal: React.FC<Props> = ({ items, onClose }) => {
             </div>
             <p className="mt-2 text-[11px] text-stone-500">
               {shift < 0 ? `Lần in tới dịch lên ${-shift}mm (máy bỏ trống 1 tem để căn, chỉ một lần).` : shift > 0 ? `Lần in tới dịch xuống ${shift}mm (chỉ một lần).` : 'Dọc: giữ nguyên.'}
-              {' '}{left ? `Ngang: dịch ${left > 0 ? 'phải' : 'trái'} ${Math.abs(left)}mm, áp dụng cho mọi lần in.` : 'Ngang: giữa đầu in.'}
+              {' '}{left ? `Ngang: dịch ${left > 0 ? 'phải' : 'trái'} ${Math.abs(left)}mm, áp dụng cho mọi lần in.` : 'Ngang: sát mép phải (mặc định).'}
             </p>
-          </>}
+          </>
         </div>}
 
         <div className="mt-4 space-y-2">

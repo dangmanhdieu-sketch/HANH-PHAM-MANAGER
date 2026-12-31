@@ -19,31 +19,30 @@ export type LabelPreset = { id: string; label: string; widthMm: number; heightMm
 export const LABEL_PRESETS: LabelPreset[] = [
   { id: 'tag40x30', label: 'Tem dán 40 × 30mm', widthMm: 40, heightMm: 30, protocol: 'escpos' },
   { id: 'tag30x20', label: 'Tem dán 30 × 20mm', widthMm: 30, heightMm: 20, protocol: 'escpos' },
-  { id: 'tag50x30', label: 'Tem dán 50 × 30mm', widthMm: 50, heightMm: 30, protocol: 'escpos' },
-  { id: 'tag50x50', label: 'Tem dán 50 × 50mm', widthMm: 50, heightMm: 50, protocol: 'escpos' },
-  { id: 'roll58', label: 'Giấy cuộn 58mm (máy in hóa đơn)', widthMm: 48, heightMm: 40, protocol: 'escpos' },
 ];
 
 /**
  * offsetLeftMm: dịch nội dung sang phải (âm là sang trái), áp dụng cho mọi lần in.
  * pendingShiftMm: dịch lên (âm) / xuống (dương) một lần ở lần in tới. Máy dừng giấy đúng một
  *   bước tem sau mỗi lần in, nên chỉ cần đẩy giấy bù một lần là các lần sau đều khớp.
- * autoGap: máy tự dò khe tem bằng lệnh GS FF, không cần căn tay.
  */
-export type PrinterSettings = { presetId: string; protocol: PrinterProtocol; offsetLeftMm?: number; pendingShiftMm?: number; autoGap?: boolean };
-const LABEL_GAP_MM = 2;
+export type PrinterSettings = { presetId: string; protocol: PrinterProtocol; offsetLeftMm?: number; pendingShiftMm?: number };
+// Theo trang hỗ trợ của PUTY: giấy tem PUTY có khe 3mm; giấy kẹp sát mép phải khay.
+// PT-51DC chỉ hỗ trợ ESC/POS và không có lệnh dò khe công bố, nên app đi đúng một bước
+// (cao tem + 3mm) mỗi tem để không trôi dần.
+const LABEL_GAP_MM = 3;
 const HEAD_DOTS = 384; // đầu in 48mm của máy khổ 58mm (PT-51DC)
 const clampNum = (value: unknown, min: number, max: number) => { const n = Number(value); return Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : 0; };
 // v2: bản v1 mặc định TSPL cho tem 30×20, máy PT-51DC không hiểu và in ra chữ lạ liên tục.
-const SETTINGS_KEY = 'hp.labelPrinter.v2';
+const SETTINGS_KEY = 'hp.labelPrinter.v3'; // v3: tem sát mép phải, bỏ số căn cũ theo kiểu căn giữa
 const DOTS_PER_MM = 8; // 203 dpi, chuẩn của máy in nhiệt PUTY
 
 export const loadPrinterSettings = (): PrinterSettings => {
   try {
     const raw = JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}');
     const preset = LABEL_PRESETS.find(p => p.id === raw?.presetId) || LABEL_PRESETS[0];
-    const protocol: PrinterProtocol = raw?.protocol === 'tspl' || raw?.protocol === 'escpos' ? raw.protocol : preset.protocol;
-    return { presetId: preset.id, protocol, offsetLeftMm: clampNum(raw?.offsetLeftMm, -10, 10), pendingShiftMm: clampNum(raw?.pendingShiftMm, -40, 40), autoGap: raw?.autoGap === true };
+    const protocol: PrinterProtocol = 'escpos'; // PT-51DC chỉ hỗ trợ ESC/POS
+    return { presetId: preset.id, protocol, offsetLeftMm: clampNum(raw?.offsetLeftMm, -10, 10), pendingShiftMm: clampNum(raw?.pendingShiftMm, -40, 40) };
   } catch {
     return { presetId: LABEL_PRESETS[0].id, protocol: LABEL_PRESETS[0].protocol };
   }
@@ -164,14 +163,14 @@ const feedDots = (dots: number) => {
   return parts;
 };
 
-/** Đặt tem vào giữa đầu in 48mm: máy bỏ qua lệnh căn giữa với ảnh, tem 40mm sẽ bị lệch trái. */
+/** Đặt tem sát mép phải đầu in 48mm, vì giấy được kẹp sát mép phải khay (theo hướng dẫn PUTY). */
 const padToHead = (canvas: HTMLCanvasElement, offsetLeftMm = 0) => {
   if (canvas.width >= HEAD_DOTS) return canvas;
   const padded = document.createElement('canvas');
   padded.width = HEAD_DOTS; padded.height = canvas.height;
   const ctx = padded.getContext('2d')!;
   ctx.fillStyle = '#FFFFFF'; ctx.fillRect(0, 0, padded.width, padded.height);
-  const x = Math.round((HEAD_DOTS - canvas.width) / 2 + offsetLeftMm * DOTS_PER_MM);
+  const x = Math.round(HEAD_DOTS - canvas.width + offsetLeftMm * DOTS_PER_MM);
   ctx.drawImage(canvas, Math.min(HEAD_DOTS - canvas.width, Math.max(0, x)), 0);
   return padded;
 };
@@ -185,7 +184,7 @@ export const buildEscPos = (canvas: HTMLCanvasElement, options: { leadDots?: num
   const parts: Uint8Array[] = [new Uint8Array([0x1b, 0x40, 0x1c, 0x2e])];
   if (options.gapBefore) parts.push(GS_FF);
   parts.push(...feedDots(options.leadDots || 0));
-  const band = 64;
+  const band = height; // một khối liền để không có vạch trắng giữa các dải
   for (let y = 0; y < height; y += band) {
     const rows = Math.min(band, height - y);
     parts.push(new Uint8Array([0x1d, 0x76, 0x30, 0x00, bytesPerRow & 0xff, bytesPerRow >> 8, rows & 0xff, rows >> 8]));
@@ -288,8 +287,7 @@ export const printLabelsBluetooth = async (items: LabelItem[], settings: Printer
     else if (preset.id === 'roll58') data = buildEscPos(padToHead(canvas, settings.offsetLeftMm), { roll: true });
     else {
       const padded = padToHead(canvas, settings.offsetLeftMm);
-      if (settings.autoGap) data = buildEscPos(padded, { gapBefore: index === 0, gapAfter: true });
-      else {
+      {
         // Mỗi tem chiếm đúng một bước (cao tem + khe hở), nên giấy luôn dừng cùng một chỗ trên tem.
         // Dịch xuống d mm: đẩy giấy d mm trước tem đầu. Dịch lên u mm: đẩy (bước - u) mm,
         // tức bỏ phần lớn một tem, chỉ một lần duy nhất.
