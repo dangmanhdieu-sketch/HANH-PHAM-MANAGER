@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Bluetooth, Printer, Share2, X } from 'lucide-react';
 import {
   LABEL_PRESETS, type LabelItem, type PrinterProtocol, type PrinterSettings,
-  connectedPrinterName, isIOSDevice, loadPrinterSettings, presetOf, printLabelsBluetooth,
+  cancelPrinting, connectedPrinterName, isIOSDevice, loadPrinterSettings, presetOf, printLabelsBluetooth,
   renderLabelCanvas, savePrinterSettings, shareLabels, supportsBluetoothPrint,
 } from '../utils/labelPrinter';
 
@@ -40,7 +40,7 @@ export const PrintLabelsModal: React.FC<Props> = ({ items, onClose }) => {
         onProgress: (done, total) => setMessage(`Đang in tem ${done}/${total}...`),
       });
       setPrinterName(connectedPrinterName());
-      setMessage(`Đã gửi ${count} tem tới máy in. Nếu máy không ra giấy hoặc in ra ký tự lạ, hãy đổi "Kiểu lệnh máy in" rồi in lại.`);
+      setMessage(`Đã gửi ${count} tem tới máy in. Nếu máy in ra chữ lạ, bấm "Dừng in" hoặc tắt máy in, đổi "Kiểu lệnh máy in" rồi in thử 1 tem.`);
     } catch (e: any) {
       setMessage('');
       setError(e?.message || 'Không in được qua Bluetooth.');
@@ -77,8 +77,8 @@ export const PrintLabelsModal: React.FC<Props> = ({ items, onClose }) => {
         </label>
         {bluetooth && <label className="mt-3 block text-xs font-semibold text-stone-600">Kiểu lệnh máy in
           <select value={settings.protocol} onChange={e => setSettings({ ...settings, protocol: e.target.value as PrinterProtocol })} className="mt-1 w-full rounded-lg border p-3 text-sm">
-            <option value="escpos">ESC/POS (máy in hóa đơn giấy cuộn)</option>
-            <option value="tspl">TSPL (máy in tem dán có khe hở)</option>
+            <option value="escpos">ESC/POS (PUTY PT-51DC, máy in hóa đơn)</option>
+            <option value="tspl">TSPL (một số máy in tem khác)</option>
           </select>
         </label>}
 
@@ -87,6 +87,7 @@ export const PrintLabelsModal: React.FC<Props> = ({ items, onClose }) => {
             <button type="button" disabled={busy} onClick={() => void printBluetooth(false)} className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-stone-900 px-3 py-3 text-sm font-bold text-white disabled:opacity-50">
               <Bluetooth size={16} /> {printerName ? `In ngay qua ${printerName}` : 'Kết nối máy in PUTY & in'}
             </button>
+            {busy && <button type="button" onClick={() => cancelPrinting()} className="w-full rounded-lg bg-rose-600 px-3 py-3 text-sm font-bold text-white">Dừng in</button>}
             {printerName && <button type="button" disabled={busy} onClick={() => void printBluetooth(true)} className="w-full rounded-lg border px-3 py-2 text-xs font-semibold text-stone-600 disabled:opacity-50">Chọn máy in khác</button>}
           </>}
           <button type="button" disabled={busy} onClick={() => void share()} className={`inline-flex w-full items-center justify-center gap-2 rounded-lg px-3 py-3 text-sm font-bold disabled:opacity-50 ${bluetooth ? 'border border-[#c5a059] bg-[#FBF7F0] text-[#7a5a28]' : 'bg-stone-900 text-white'}`}>

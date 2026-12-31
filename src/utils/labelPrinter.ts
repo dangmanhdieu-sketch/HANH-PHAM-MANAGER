@@ -17,7 +17,7 @@ export type PrinterProtocol = 'escpos' | 'tspl';
 export type LabelPreset = { id: string; label: string; widthMm: number; heightMm: number; protocol: PrinterProtocol };
 
 export const LABEL_PRESETS: LabelPreset[] = [
-  { id: 'tag30x20', label: 'Tem dán 30 × 20mm (PUTY PT-51DC)', widthMm: 30, heightMm: 20, protocol: 'tspl' },
+  { id: 'tag30x20', label: 'Tem dán 30 × 20mm (PUTY PT-51DC)', widthMm: 30, heightMm: 20, protocol: 'escpos' },
   { id: 'roll58', label: 'Giấy cuộn 58mm (máy in hóa đơn)', widthMm: 48, heightMm: 40, protocol: 'escpos' },
   { id: 'tag50x30', label: 'Tem dán 50 × 30mm', widthMm: 50, heightMm: 30, protocol: 'tspl' },
   { id: 'tag40x30', label: 'Tem dán 40 × 30mm', widthMm: 40, heightMm: 30, protocol: 'tspl' },
@@ -25,7 +25,8 @@ export const LABEL_PRESETS: LabelPreset[] = [
 ];
 
 export type PrinterSettings = { presetId: string; protocol: PrinterProtocol };
-const SETTINGS_KEY = 'hp.labelPrinter.v1';
+// v2: bản v1 mặc định TSPL cho tem 30×20, máy PT-51DC không hiểu và in ra chữ lạ liên tục.
+const SETTINGS_KEY = 'hp.labelPrinter.v2';
 const DOTS_PER_MM = 8; // 203 dpi, chuẩn của máy in nhiệt PUTY
 
 export const loadPrinterSettings = (): PrinterSettings => {
@@ -161,16 +162,22 @@ const concat = (parts: Uint8Array[]) => {
 const ascii = (text: string) => new TextEncoder().encode(text);
 
 /** ESC/POS: in ảnh bằng lệnh GS v 0, chia thành dải nhỏ để máy không tràn bộ đệm. */
-export const buildEscPos = (canvas: HTMLCanvasElement) => {
+export const buildEscPos = (canvas: HTMLCanvasElement, preset?: LabelPreset) => {
   const { bits, bytesPerRow, height } = toMonochrome(canvas);
-  const parts: Uint8Array[] = [new Uint8Array([0x1b, 0x40]), new Uint8Array([0x1b, 0x61, 0x01])];
+  // ESC @ (khởi tạo), FS . (tắt chế độ chữ Hán), căn giữa.
+  const parts: Uint8Array[] = [new Uint8Array([0x1b, 0x40, 0x1c, 0x2e]), new Uint8Array([0x1b, 0x61, 0x01])];
   const band = 64;
   for (let y = 0; y < height; y += band) {
     const rows = Math.min(band, height - y);
     parts.push(new Uint8Array([0x1d, 0x76, 0x30, 0x00, bytesPerRow & 0xff, bytesPerRow >> 8, rows & 0xff, rows >> 8]));
     parts.push(bits.subarray(y * bytesPerRow, (y + rows) * bytesPerRow));
   }
-  parts.push(new Uint8Array([0x1b, 0x64, 0x04])); // đẩy giấy 4 dòng để xé tem
+  if (preset && preset.id.startsWith('tag')) {
+    // Tem dán: đẩy thêm đúng phần khe hở (~2mm) để tem sau bắt đầu đúng chỗ.
+    const pitch = Math.round((preset.heightMm + 2) * DOTS_PER_MM);
+    const feed = Math.max(0, Math.min(255, pitch - height));
+    if (feed) parts.push(new Uint8Array([0x1b, 0x4a, feed]));
+  } else parts.push(new Uint8Array([0x1b, 0x64, 0x04])); // giấy cuộn: đẩy 4 dòng để xé
   return concat(parts);
 };
 
@@ -198,6 +205,14 @@ const PRINTER_SERVICES = [
 ];
 
 let cachedDevice: any = null;
+let cancelRequested = false;
+const CANCELLED = 'Đã dừng in.';
+
+/** Dừng ngay việc gửi dữ liệu và ngắt Bluetooth để máy in thôi chạy giấy. */
+export const cancelPrinting = () => {
+  cancelRequested = true;
+  try { cachedDevice?.gatt?.disconnect(); } catch { /* đã ngắt */ }
+};
 let cachedCharacteristic: any = null;
 
 const findWritableCharacteristic = async (server: any) => {
@@ -234,6 +249,7 @@ const send = async (characteristic: any, data: Uint8Array) => {
   const chunk = 180;
   const noResponse = !!characteristic.properties.writeWithoutResponse && typeof characteristic.writeValueWithoutResponse === 'function';
   for (let offset = 0; offset < data.length; offset += chunk) {
+    if (cancelRequested) throw new Error(CANCELLED);
     const slice = data.slice(offset, offset + chunk);
     if (noResponse) { await characteristic.writeValueWithoutResponse(slice); await sleep(12); }
     else await characteristic.writeValue(slice);
@@ -246,12 +262,15 @@ export const connectedPrinterName = () => (cachedDevice?.gatt?.connected ? Strin
 export const printLabelsBluetooth = async (items: LabelItem[], settings: PrinterSettings, options: { chooseDevice?: boolean; onProgress?: (done: number, total: number) => void } = {}) => {
   if (!items.length) return 0;
   const preset = presetOf(settings);
+  cancelRequested = false;
   let characteristic = await connect(!!options.chooseDevice);
   for (let index = 0; index < items.length; index++) {
     const canvas = await renderLabelCanvas(items[index], preset);
-    const data = settings.protocol === 'tspl' ? buildTspl(canvas, preset) : buildEscPos(canvas);
+    if (cancelRequested) throw new Error(CANCELLED);
+    const data = settings.protocol === 'tspl' ? buildTspl(canvas, preset) : buildEscPos(canvas, preset);
     try { await send(characteristic, data); }
-    catch {
+    catch (error: any) {
+      if (cancelRequested) throw new Error(CANCELLED);
       // Máy in tự ngắt kết nối khi ngủ: nối lại một lần rồi gửi lại tem này.
       cachedCharacteristic = null;
       characteristic = await connect(false);
