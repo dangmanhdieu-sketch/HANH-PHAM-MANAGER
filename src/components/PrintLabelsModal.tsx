@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Bluetooth, Download, Share2, X } from 'lucide-react';
 import {
-  LABEL_PRESETS, DEFAULT_LAYOUT, type LabelItem, type LabelLayout, type PrinterSettings,
+  GAP_COMMANDS, LABEL_PRESETS, DEFAULT_LAYOUT, testGapCommand, type LabelItem, type LabelLayout, type PrinterSettings,
   canShareFiles, cancelPrinting, clampLayout, downloadFiles, labelFiles, shareFiles, connectedPrinterName, layoutOf, loadPrinterSettings, presetOf, printLabelsBluetooth,
   renderLabelCanvas, savePrinterSettings, supportsBluetoothPrint,
 } from '../utils/labelPrinter';
@@ -16,6 +16,9 @@ export const PrintLabelsModal: React.FC<Props> = ({ items, onClose }) => {
   const [error, setError] = useState('');
   const [printerName, setPrinterName] = useState(connectedPrinterName());
   const [showBluetooth, setShowBluetooth] = useState(false);
+  // Dò lệnh căn khe: thử lần lượt từng lệnh, người dùng xác nhận giấy có dừng đúng khe không.
+  const [probeIndex, setProbeIndex] = useState<number | null>(null);
+  const [probeSent, setProbeSent] = useState(false);
   const bluetooth = supportsBluetoothPrint();
   const preset = presetOf(settings);
   const layout = layoutOf(settings);
@@ -105,6 +108,35 @@ export const PrintLabelsModal: React.FC<Props> = ({ items, onClose }) => {
     pendingShiftMm: Math.min(40, Math.max(-40, (current.pendingShiftMm || 0) + dy)),
   }));
 
+  const gapCommand = GAP_COMMANDS.find(c => c.id === settings.gapCmd);
+  const sendProbe = async (index: number) => {
+    setBusy(true); setError(''); setMessage(`Đang gửi ${GAP_COMMANDS[index].label}...`);
+    setProbeIndex(index); setProbeSent(false);
+    try {
+      await testGapCommand(GAP_COMMANDS[index].id);
+      setPrinterName(connectedPrinterName());
+      setProbeSent(true);
+      setMessage('Xem máy in: giấy có chạy rồi dừng ngay tại khe giữa hai tem không?');
+    } catch (e: any) { setMessage(''); setError(e?.message || 'Không gửi được lệnh.'); }
+    finally { setBusy(false); }
+  };
+  const answerProbe = (ok: boolean) => {
+    if (probeIndex === null) return;
+    if (ok) {
+      setSettings(current => ({ ...current, gapCmd: GAP_COMMANDS[probeIndex].id, pendingShiftMm: 0 }));
+      setProbeIndex(null); setProbeSent(false);
+      setMessage(`Đã nhớ ${GAP_COMMANDS[probeIndex].label}. Từ giờ app tự căn khe khi in qua Bluetooth. Bấm in thử 1 tem.`);
+      return;
+    }
+    const next = probeIndex + 1;
+    if (next >= GAP_COMMANDS.length) {
+      setProbeIndex(null); setProbeSent(false);
+      setMessage('Máy không nhận lệnh căn khe nào trong 3 lệnh đã biết. In Bluetooth vẫn dùng được, căn bằng mũi tên; hoặc in qua app Puty để tự căn.');
+      return;
+    }
+    void sendProbe(next);
+  };
+
   const printBluetooth = async (chooseDevice: boolean, onlyFirst = false) => {
     setBusy(true); setError(''); setMessage('Đang kết nối máy in...');
     try {
@@ -170,11 +202,28 @@ export const PrintLabelsModal: React.FC<Props> = ({ items, onClose }) => {
 
         {bluetooth && <div className="mt-4 border-t pt-3">
           <button type="button" onClick={() => setShowBluetooth(v => !v)} className="text-xs font-semibold text-stone-500 underline">
-            {showBluetooth ? 'Ẩn' : 'Hiện'} in thẳng qua Bluetooth (chưa tự căn tem)
+            {showBluetooth ? 'Ẩn' : 'Hiện'} in thẳng qua Bluetooth{gapCommand ? ' (tự căn khe)' : ''}
           </button>
           {showBluetooth && <div className="mt-3 space-y-2">
-            <p className="text-[11px] text-stone-500">Cách này in không cần app Puty nhưng máy không tự căn khe tem. Trước khi in: kẹp giấy sát mép phải, chọn Auto Calibration trên máy. Lệch thì bấm mũi tên ngược hướng lệch, mỗi lần 1mm.</p>
-            <div className="grid grid-cols-3 gap-2">
+            <div className="rounded-lg border border-[#E7DFD5] p-3">
+              <p className="text-xs font-bold text-stone-700">Tự căn khe tem: {gapCommand ? <span className="text-emerald-700">đang dùng {gapCommand.label}</span> : <span className="text-stone-500">chưa dò</span>}</p>
+              {probeIndex === null
+                ? <>
+                    <p className="mt-1 text-[11px] text-stone-500">Kẹp giấy sát mép phải, bật máy. Bấm nút dưới: app gửi lệnh đẩy giấy (không in gì), anh/chị nhìn máy rồi bấm Đúng hoặc Không. Mỗi lần thử tốn nhiều nhất 1 tem trắng.</p>
+                    <button type="button" disabled={busy} onClick={() => void sendProbe(0)} className="mt-2 w-full rounded-lg bg-stone-900 px-3 py-2 text-sm font-bold text-white disabled:opacity-50">{gapCommand ? 'Dò lại lệnh căn khe' : 'Dò lệnh căn khe'}</button>
+                    {gapCommand && <button type="button" disabled={busy} onClick={() => setSettings({ ...settings, gapCmd: undefined })} className="mt-2 w-full rounded-lg border px-3 py-2 text-xs text-stone-600 disabled:opacity-50">Tắt tự căn khe, căn bằng mũi tên</button>}
+                  </>
+                : <>
+                    <p className="mt-1 text-[11px] text-stone-600">Đang thử {GAP_COMMANDS[probeIndex].label} ({probeIndex + 1}/{GAP_COMMANDS.length}). Giấy có chạy rồi <b>dừng ngay tại khe</b> giữa hai tem không?</p>
+                    <div className="mt-2 grid grid-cols-2 gap-2">
+                      <button type="button" disabled={busy || !probeSent} onClick={() => answerProbe(true)} className="rounded-lg bg-emerald-600 px-3 py-2 text-sm font-bold text-white disabled:opacity-50">Đúng, dừng ở khe</button>
+                      <button type="button" disabled={busy || !probeSent} onClick={() => answerProbe(false)} className="rounded-lg border border-rose-300 px-3 py-2 text-sm font-bold text-rose-700 disabled:opacity-50">Không</button>
+                    </div>
+                    <button type="button" disabled={busy || !probeSent} onClick={() => void sendProbe(probeIndex)} className="mt-2 w-full rounded-lg border px-3 py-2 text-xs text-stone-600 disabled:opacity-50">Gửi lại lệnh này để xem lần nữa</button>
+                  </>}
+            </div>
+            {!gapCommand && <p className="text-[11px] text-stone-500">Chưa dò được lệnh thì căn tay: chọn Auto Calibration trên máy, lệch thì bấm mũi tên ngược hướng lệch, mỗi lần 1mm.</p>}
+            {!gapCommand && <div className="grid grid-cols-3 gap-2">
               <span />
               <button type="button" disabled={busy} onClick={() => nudge(0, -1)} className="rounded-lg border px-2 py-2 text-sm font-bold disabled:opacity-50">▲ Lên</button>
               <span />
@@ -184,7 +233,7 @@ export const PrintLabelsModal: React.FC<Props> = ({ items, onClose }) => {
               <span />
               <button type="button" disabled={busy} onClick={() => nudge(0, 1)} className="rounded-lg border px-2 py-2 text-sm font-bold disabled:opacity-50">▼ Xuống</button>
               <span />
-            </div>
+            </div>}
             <p className="text-[11px] text-stone-500">
               {shift < 0 ? `Lần in tới dịch lên ${-shift}mm (chỉ một lần).` : shift > 0 ? `Lần in tới dịch xuống ${shift}mm (chỉ một lần).` : 'Dọc: giữ nguyên.'}
               {' '}{left ? `Ngang: dịch ${left > 0 ? 'phải' : 'trái'} ${Math.abs(left)}mm.` : 'Ngang: sát mép phải.'}

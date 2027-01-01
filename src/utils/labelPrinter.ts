@@ -29,7 +29,7 @@ export const LABEL_PRESETS: LabelPreset[] = [
 /** Cách đặt nội dung trên tem do người dùng kéo/phóng: cỡ (1 = mặc định) và dịch (mm). */
 export type LabelLayout = { scale: number; dx: number; dy: number };
 export const DEFAULT_LAYOUT: LabelLayout = { scale: 1, dx: 0, dy: 0 };
-export type PrinterSettings = { presetId: string; protocol: PrinterProtocol; offsetLeftMm?: number; pendingShiftMm?: number; layouts?: Record<string, LabelLayout> };
+export type PrinterSettings = { presetId: string; protocol: PrinterProtocol; offsetLeftMm?: number; pendingShiftMm?: number; layouts?: Record<string, LabelLayout>; gapCmd?: GapCommandId };
 export const clampLayout = (value: any): LabelLayout => ({
   scale: Math.min(1.6, Math.max(0.5, Number(value?.scale) || 1)),
   dx: Math.min(20, Math.max(-20, Number(value?.dx) || 0)),
@@ -52,6 +52,7 @@ export const loadPrinterSettings = (): PrinterSettings => {
     const preset = LABEL_PRESETS.find(p => p.id === raw?.presetId) || LABEL_PRESETS[0];
     const protocol: PrinterProtocol = 'escpos'; // PT-51DC chỉ hỗ trợ ESC/POS
     return { presetId: preset.id, protocol, offsetLeftMm: clampNum(raw?.offsetLeftMm, -10, 10), pendingShiftMm: clampNum(raw?.pendingShiftMm, -40, 40),
+      gapCmd: GAP_COMMANDS.some(c => c.id === raw?.gapCmd) ? raw.gapCmd : undefined,
       layouts: Object.fromEntries(LABEL_PRESETS.filter(p => raw?.layouts?.[p.id]).map(p => [p.id, clampLayout(raw.layouts[p.id])])) };
   } catch {
     return { presetId: LABEL_PRESETS[0].id, protocol: LABEL_PRESETS[0].protocol };
@@ -197,7 +198,22 @@ const padToHead = (canvas: HTMLCanvasElement, offsetLeftMm = 0) => {
 };
 
 /** ESC/POS: in ảnh bằng lệnh GS v 0, chia thành dải nhỏ để máy không tràn bộ đệm. */
-const GS_FF = new Uint8Array([0x1d, 0x0c]); // ESC/POS: đẩy giấy tới đầu tem kế tiếp (máy có cảm biến khe)
+/**
+ * Các lệnh "đẩy giấy tới đầu tem kế tiếp" có trong tài liệu ESC/POS. PUTY không công bố máy
+ * PT-51DC dùng lệnh nào, nên app cho người dùng dò: mỗi lần chỉ gửi một lệnh đẩy giấy, không in,
+ * không lệnh nào đổi cài đặt máy. Lệnh nào làm giấy dừng đúng khe thì app nhớ lại.
+ */
+export type GapCommandId = 'ff' | 'fsl' | 'gsff';
+export const GAP_COMMANDS: { id: GapCommandId; label: string; bytes: Uint8Array }[] = [
+  // FF: ở chế độ tem của nhiều máy ESC/POS, in xong và đẩy tới đầu tem kế tiếp.
+  { id: 'ff', label: 'Lệnh 1 (FF)', bytes: new Uint8Array([0x0c]) },
+  // FS ( L fn=65 (Epson): đẩy tem tới vị trí bắt đầu in.
+  { id: 'fsl', label: 'Lệnh 2 (FS ( L)', bytes: new Uint8Array([0x1c, 0x28, 0x4c, 0x02, 0x00, 0x41, 0x30]) },
+  // GS FF (Epson): đẩy tem tới vị trí bắt đầu in của tem kế tiếp.
+  { id: 'gsff', label: 'Lệnh 3 (GS FF)', bytes: new Uint8Array([0x1d, 0x0c]) },
+];
+const gapBytes = (id?: GapCommandId) => GAP_COMMANDS.find(c => c.id === id)?.bytes;
+const GS_FF = new Uint8Array([0x1d, 0x0c]);
 
 export const buildEscPos = (canvas: HTMLCanvasElement, options: { leadDots?: number; trailDots?: number; roll?: boolean; gapBefore?: boolean; gapAfter?: boolean } = {}) => {
   const { bits, bytesPerRow, height } = toMonochrome(canvas);
@@ -292,6 +308,15 @@ const send = async (characteristic: any, data: Uint8Array) => {
   }
 };
 
+/** Chỉ gửi một lệnh đẩy giấy tới khe (không in gì) để người dùng xem máy có dừng đúng khe không. */
+export const testGapCommand = async (id: GapCommandId, chooseDevice = false) => {
+  const command = gapBytes(id);
+  if (!command) throw new Error('Lệnh không hợp lệ.');
+  cancelRequested = false;
+  const characteristic = await connect(chooseDevice);
+  await send(characteristic, concat([new Uint8Array([0x1b, 0x40]), command]));
+};
+
 export const connectedPrinterName = () => (cachedDevice?.gatt?.connected ? String(cachedDevice.name || 'Máy in Bluetooth') : '');
 
 /** In một hoặc nhiều tem qua Bluetooth. Trả về số tem đã gửi. */
@@ -308,7 +333,11 @@ export const printLabelsBluetooth = async (items: LabelItem[], settings: Printer
     else if (preset.id === 'roll58') data = buildEscPos(padToHead(canvas, settings.offsetLeftMm), { roll: true });
     else {
       const padded = padToHead(canvas, settings.offsetLeftMm);
-      {
+      const gap = gapBytes(settings.gapCmd);
+      if (gap) {
+        // Máy tự dừng ở khe: căn trước tem đầu, và sau mỗi tem đẩy tới đầu tem kế tiếp.
+        data = concat([new Uint8Array([0x1b, 0x40, 0x1c, 0x2e]), index === 0 ? gap : new Uint8Array(), buildEscPos(padded).subarray(4), gap]);
+      } else {
         // Mỗi tem chiếm đúng một bước (cao tem + khe hở), nên giấy luôn dừng cùng một chỗ trên tem.
         // Dịch xuống d mm: đẩy giấy d mm trước tem đầu. Dịch lên u mm: đẩy (bước - u) mm,
         // tức bỏ phần lớn một tem, chỉ một lần duy nhất.
