@@ -24,6 +24,7 @@ export const PrintLabelsModal: React.FC<Props> = ({ items, onClose }) => {
   const layout = layoutOf(settings);
   const shift = settings.pendingShiftMm || 0;
   const left = settings.offsetLeftMm || 0;
+  const putyMode = settings.btMode !== 'raw';
 
   useEffect(() => { savePrinterSettings(settings); }, [settings]);
   // Xem trước ảnh gốc; kéo/phóng hiển thị bằng CSS cho mượt, khi in mới vẽ lại theo đúng số đó.
@@ -185,14 +186,23 @@ export const PrintLabelsModal: React.FC<Props> = ({ items, onClose }) => {
           </div>
         </div>}
 
-        <button type="button" disabled={busy || !files.length} onClick={share} className="mt-4 inline-flex w-full items-center justify-center gap-2 rounded-lg bg-stone-900 px-3 py-3 text-sm font-bold text-white disabled:opacity-50">
+        {bluetooth && <div className="mt-4 space-y-2">
+          <button type="button" disabled={busy} onClick={() => void printBluetooth(false, items.length > 1)} className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-[#805B2B] px-3 py-3 text-sm font-bold text-white disabled:opacity-50">
+            <Bluetooth size={16} /> {items.length > 1 ? 'In thử 1 tem qua Bluetooth' : printerName ? `In qua ${printerName}` : 'In thẳng qua Bluetooth'}
+          </button>
+          {items.length > 1 && <button type="button" disabled={busy} onClick={() => void printBluetooth(false)} className="w-full rounded-lg border border-[#805B2B] px-3 py-2 text-sm font-bold text-[#805B2B] disabled:opacity-50">In cả {items.length} tem qua Bluetooth</button>}
+          {busy && <button type="button" onClick={() => cancelPrinting()} className="w-full rounded-lg bg-rose-600 px-3 py-3 text-sm font-bold text-white">Dừng in</button>}
+          <p className="text-[11px] text-stone-500">{putyMode ? 'Gửi tem theo cách của app Puty: máy tự tìm khe, in xong tự dừng đúng đầu tem kế tiếp.' : 'Đang dùng cách in cũ (căn tay).'} Lần đầu chọn máy PUTY trong danh sách hiện ra.</p>
+        </div>}
+
+        <button type="button" disabled={busy || !files.length} onClick={share} className={`mt-4 inline-flex w-full items-center justify-center gap-2 rounded-lg px-3 py-3 text-sm font-bold disabled:opacity-50 ${bluetooth ? 'border border-stone-300 text-stone-700' : 'bg-stone-900 text-white'}`}>
           <Share2 size={16} /> {files.length ? 'In bằng app Puty (tự căn tem)' : 'Đang tạo ảnh tem...'}
         </button>
         <button type="button" disabled={busy || !files.length} onClick={save} className="mt-2 inline-flex w-full items-center justify-center gap-2 rounded-lg border px-3 py-2 text-xs font-semibold text-stone-600 disabled:opacity-50">
           <Download size={14} /> Lưu ảnh tem vào máy
         </button>
         <div className="mt-2 space-y-1 text-xs text-stone-500">
-          <p>1. Bấm nút đen, bảng chia sẻ hiện ra, chọn app <b>Puty</b>. App web không mở thẳng app Puty được, nhưng từ lần sau Puty sẽ nằm đầu danh sách.</p>
+          <p>1. Bấm nút "In bằng app Puty", bảng chia sẻ hiện ra, chọn app <b>Puty</b>. App web không mở thẳng app Puty được, nhưng từ lần sau Puty sẽ nằm đầu danh sách.</p>
           <p>2. Trong app Puty chọn khổ {preset.widthMm} × {preset.heightMm}mm. Ảnh tem đã đúng tỉ lệ nên chỉ cần bấm in.</p>
           {items.length > 1 && <p>Sẽ tạo {items.length} ảnh tem, mỗi sản phẩm một ảnh.</p>}
         </div>
@@ -202,9 +212,19 @@ export const PrintLabelsModal: React.FC<Props> = ({ items, onClose }) => {
 
         {bluetooth && <div className="mt-4 border-t pt-3">
           <button type="button" onClick={() => setShowBluetooth(v => !v)} className="text-xs font-semibold text-stone-500 underline">
-            {showBluetooth ? 'Ẩn' : 'Hiện'} in thẳng qua Bluetooth{gapCommand ? ' (tự căn khe)' : ''}
+            {showBluetooth ? 'Ẩn' : 'Hiện'} chỉnh in Bluetooth
           </button>
           {showBluetooth && <div className="mt-3 space-y-2">
+            <p className="text-xs font-semibold text-stone-600">Lệch ngang thì bấm mũi tên ngược hướng lệch, mỗi lần 1mm. {left ? `Đang dịch ${left > 0 ? 'phải' : 'trái'} ${Math.abs(left)}mm.` : 'Đang sát mép phải.'}</p>
+            <div className="grid grid-cols-3 gap-2">
+              <button type="button" disabled={busy} onClick={() => nudge(-1, 0)} className="rounded-lg border px-2 py-2 text-sm font-bold disabled:opacity-50">◀ Trái</button>
+              <button type="button" disabled={busy} onClick={() => setSettings({ ...settings, offsetLeftMm: 0 })} className="rounded-lg border px-2 py-2 text-xs text-stone-500 disabled:opacity-50">Mặc định</button>
+              <button type="button" disabled={busy} onClick={() => nudge(1, 0)} className="rounded-lg border px-2 py-2 text-sm font-bold disabled:opacity-50">Phải ▶</button>
+            </div>
+            <button type="button" disabled={busy} onClick={() => setSettings({ ...settings, btMode: putyMode ? 'raw' : 'puty' })} className="w-full rounded-lg border px-3 py-2 text-xs text-stone-600 disabled:opacity-50">
+              {putyMode ? 'Máy không nhận? Dùng cách in cũ (căn tay)' : 'Quay lại cách in tự căn khe (như app Puty)'}
+            </button>
+            {!putyMode && <>
             <div className="rounded-lg border border-[#E7DFD5] p-3">
               <p className="text-xs font-bold text-stone-700">Tự căn khe tem: {gapCommand ? <span className="text-emerald-700">đang dùng {gapCommand.label}</span> : <span className="text-stone-500">chưa dò</span>}</p>
               {probeIndex === null
@@ -238,11 +258,7 @@ export const PrintLabelsModal: React.FC<Props> = ({ items, onClose }) => {
               {shift < 0 ? `Lần in tới dịch lên ${-shift}mm (chỉ một lần).` : shift > 0 ? `Lần in tới dịch xuống ${shift}mm (chỉ một lần).` : 'Dọc: giữ nguyên.'}
               {' '}{left ? `Ngang: dịch ${left > 0 ? 'phải' : 'trái'} ${Math.abs(left)}mm.` : 'Ngang: sát mép phải.'}
             </p>
-            <button type="button" disabled={busy} onClick={() => void printBluetooth(false, items.length > 1)} className="inline-flex w-full items-center justify-center gap-2 rounded-lg border border-stone-300 px-3 py-3 text-sm font-bold text-stone-700 disabled:opacity-50">
-              <Bluetooth size={16} /> {items.length > 1 ? 'In thử 1 tem qua Bluetooth' : printerName ? `In qua ${printerName}` : 'Kết nối máy in & in'}
-            </button>
-            {items.length > 1 && <button type="button" disabled={busy} onClick={() => void printBluetooth(false)} className="w-full rounded-lg border px-3 py-2 text-xs font-semibold text-stone-600 disabled:opacity-50">In cả {items.length} tem qua Bluetooth</button>}
-            {busy && <button type="button" onClick={() => cancelPrinting()} className="w-full rounded-lg bg-rose-600 px-3 py-3 text-sm font-bold text-white">Dừng in</button>}
+            </>}
             {printerName && <button type="button" disabled={busy} onClick={() => void printBluetooth(true, true)} className="w-full rounded-lg border px-3 py-2 text-xs font-semibold text-stone-600 disabled:opacity-50">Chọn máy in khác</button>}
           </div>}
         </div>}
