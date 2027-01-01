@@ -29,7 +29,9 @@ export const LABEL_PRESETS: LabelPreset[] = [
 /** Cách đặt nội dung trên tem do người dùng kéo/phóng: cỡ (1 = mặc định) và dịch (mm). */
 export type LabelLayout = { scale: number; dx: number; dy: number };
 export const DEFAULT_LAYOUT: LabelLayout = { scale: 1, dx: 0, dy: 0 };
-export type PrinterSettings = { presetId: string; protocol: PrinterProtocol; offsetLeftMm?: number; pendingShiftMm?: number; layouts?: Record<string, LabelLayout>; gapCmd?: GapCommandId };
+export type PrinterSettings = { presetId: string; protocol: PrinterProtocol; offsetLeftMm?: number; pendingShiftMm?: number; layouts?: Record<string, LabelLayout>; gapCmd?: GapCommandId; btMode?: BluetoothMode };
+/** puty: gói tem riêng của PUTY (máy tự dò khe như app Puty). raw: ESC/POS thường, căn tay. */
+export type BluetoothMode = 'puty' | 'raw';
 export const clampLayout = (value: any): LabelLayout => ({
   scale: Math.min(1.6, Math.max(0.5, Number(value?.scale) || 1)),
   dx: Math.min(20, Math.max(-20, Number(value?.dx) || 0)),
@@ -53,6 +55,7 @@ export const loadPrinterSettings = (): PrinterSettings => {
     const protocol: PrinterProtocol = 'escpos'; // PT-51DC chỉ hỗ trợ ESC/POS
     return { presetId: preset.id, protocol, offsetLeftMm: clampNum(raw?.offsetLeftMm, -10, 10), pendingShiftMm: clampNum(raw?.pendingShiftMm, -40, 40),
       gapCmd: GAP_COMMANDS.some(c => c.id === raw?.gapCmd) ? raw.gapCmd : undefined,
+      btMode: raw?.btMode === 'raw' ? 'raw' : 'puty',
       layouts: Object.fromEntries(LABEL_PRESETS.filter(p => raw?.layouts?.[p.id]).map(p => [p.id, clampLayout(raw.layouts[p.id])])) };
   } catch {
     return { presetId: LABEL_PRESETS[0].id, protocol: LABEL_PRESETS[0].protocol };
@@ -233,6 +236,46 @@ export const buildEscPos = (canvas: HTMLCanvasElement, options: { leadDots?: num
   return concat(parts);
 };
 
+/**
+ * Gói tem PUTY: cách app Puty và bộ công cụ in chính thức của PUTY (PrintsSDK, hàm printLabelEsc)
+ * gửi một tem. Máy nhận biết đây là một tem, in xong thì tự đẩy tới khe của tem kế tiếp (lệnh FF
+ * cuối gói), nên không cần căn tay.
+ *   17 | số hàng in (2 byte) | số hàng trắng ở đầu (2 byte) | số byte mỗi hàng | 00 |
+ *   tổng số tem | tem thứ mấy | độ dài dữ liệu (4 byte) | dữ liệu | 0C
+ * Dữ liệu từng hàng: 16 n <n byte> (bỏ các byte trắng cuối hàng), hàng trắng ở giữa: 15 01.
+ * Hàng trắng ở đầu không gửi (máy tự chạy giấy), hàng trắng ở cuối bỏ hẳn.
+ */
+export const buildPutyLabel = (canvas: HTMLCanvasElement, labelCount: number, labelIndex: number) => {
+  const { bits, bytesPerRow, height } = toMonochrome(canvas);
+  const rowBytes = Math.min(bytesPerRow, 104); // tối đa 832 điểm mỗi hàng
+  const rows: Uint8Array[] = [];
+  for (let y = 0; y < height; y++) {
+    const row = bits.subarray(y * bytesPerRow, y * bytesPerRow + rowBytes);
+    let last = row.length - 1;
+    while (last >= 0 && row[last] === 0) last--;
+    rows.push(last < 0 ? new Uint8Array(0) : row.slice(0, last + 1));
+  }
+  let top = 0;
+  while (top < height && !rows[top].length) top++;
+  let bottom = height - 1;
+  while (bottom > top && !rows[bottom].length) bottom--;
+  const body: Uint8Array[] = [];
+  if (top < height) {
+    for (let y = top; y <= bottom; y++) {
+      const row = rows[y];
+      body.push(row.length ? concat([new Uint8Array([0x16, row.length]), row]) : new Uint8Array([0x15, 0x01]));
+    }
+  }
+  const data = concat(body);
+  const printed = top < height ? bottom - top + 1 : 0;
+  const len = data.length;
+  const header = new Uint8Array([
+    0x17, printed & 0xff, (printed >> 8) & 0xff, top & 0xff, (top >> 8) & 0xff, rowBytes, 0,
+    labelCount & 0xff, labelIndex & 0xff, len & 0xff, (len >> 8) & 0xff, (len >> 16) & 0xff, (len >>> 24) & 0xff,
+  ]);
+  return concat([header, data, new Uint8Array([0x0c])]);
+};
+
 /** TSPL: lệnh của máy in tem có khe hở (bit 0 = điểm đen). */
 export const buildTspl = (canvas: HTMLCanvasElement, preset: LabelPreset) => {
   const { bits, bytesPerRow, height } = toMonochrome(canvas);
@@ -266,6 +309,8 @@ export const cancelPrinting = () => {
   try { cachedDevice?.gatt?.disconnect(); } catch { /* đã ngắt */ }
 };
 let cachedCharacteristic: any = null;
+let cachedNotify: any = null;
+let lastNotify: Uint8Array | null = null;
 
 const findWritableCharacteristic = async (server: any) => {
   const services = await server.getPrimaryServices();
@@ -292,6 +337,20 @@ const connect = async (forceChoose: boolean) => {
   }
   const server = await cachedDevice.gatt.connect();
   cachedCharacteristic = await findWritableCharacteristic(server);
+  cachedNotify = null;
+  // Kênh máy in trả lời (nếu có) để biết máy in xong tem chưa, như app Puty.
+  try {
+    const characteristics: any[] = await cachedCharacteristic.service.getCharacteristics();
+    const notify = characteristics.find(c => c.properties.notify || c.properties.indicate);
+    if (notify) {
+      await notify.startNotifications();
+      notify.addEventListener('characteristicvaluechanged', (event: any) => {
+        const view: DataView = event.target.value;
+        lastNotify = new Uint8Array(view.buffer.slice(view.byteOffset, view.byteOffset + view.byteLength));
+      });
+      cachedNotify = notify;
+    }
+  } catch { cachedNotify = null; }
   return cachedCharacteristic;
 };
 
@@ -305,6 +364,30 @@ const send = async (characteristic: any, data: Uint8Array) => {
     const slice = data.slice(offset, offset + chunk);
     if (noResponse) { await characteristic.writeValueWithoutResponse(slice); await sleep(12); }
     else await characteristic.writeValue(slice);
+  }
+};
+
+/**
+ * Chờ máy in xong tem: hỏi trạng thái 10 06 01 như app Puty, bit 0x08 bật là in xong.
+ * Máy không trả lời thì chờ theo thời gian chạy hết một tem.
+ */
+const waitLabelDone = async (characteristic: any, labelMm: number) => {
+  const fallback = 600 + labelMm * 45;
+  if (!cachedNotify) { await sleep(fallback); return; }
+  const start = Date.now();
+  let answered = false;
+  while (Date.now() - start < 10000) {
+    if (cancelRequested) throw new Error(CANCELLED);
+    lastNotify = null;
+    await send(characteristic, new Uint8Array([0x10, 0x06, 0x01]));
+    const asked = Date.now();
+    while (!lastNotify && Date.now() - asked < 1500) await sleep(50);
+    const reply = lastNotify as Uint8Array | null;
+    if (reply && reply.length) {
+      answered = true;
+      if ((reply[0] & 0x08) === 0x08) return;
+    } else if (!answered) { await sleep(Math.max(0, fallback - (Date.now() - start))); return; }
+    await sleep(150);
   }
 };
 
@@ -329,7 +412,9 @@ export const printLabelsBluetooth = async (items: LabelItem[], settings: Printer
     const canvas = await renderLabelCanvas(items[index], preset, layoutOf(settings));
     if (cancelRequested) throw new Error(CANCELLED);
     let data: Uint8Array;
-    if (settings.protocol === 'tspl') data = buildTspl(canvas, preset);
+    const putyMode = settings.btMode !== 'raw' && settings.protocol !== 'tspl';
+    if (putyMode) data = concat([index === 0 ? new Uint8Array([0x1b, 0x40]) : new Uint8Array(), buildPutyLabel(padToHead(canvas, settings.offsetLeftMm), items.length, index + 1)]);
+    else if (settings.protocol === 'tspl') data = buildTspl(canvas, preset);
     else if (preset.id === 'roll58') data = buildEscPos(padToHead(canvas, settings.offsetLeftMm), { roll: true });
     else {
       const padded = padToHead(canvas, settings.offsetLeftMm);
@@ -356,7 +441,8 @@ export const printLabelsBluetooth = async (items: LabelItem[], settings: Printer
       await send(characteristic, data);
     }
     options.onProgress?.(index + 1, items.length);
-    await sleep(300);
+    if (putyMode) await waitLabelDone(characteristic, preset.heightMm + LABEL_GAP_MM);
+    else await sleep(300);
   }
   return items.length;
 };
