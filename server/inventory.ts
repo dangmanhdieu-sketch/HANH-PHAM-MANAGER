@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { cert, getApps, initializeApp } from 'firebase-admin/app';
 import { getFirestore, type Firestore, type Query, type Transaction } from 'firebase-admin/firestore';
+import { mergeCounters, type InventorySnapshot, type StoredDoc } from './backupFormat.ts';
 import type { InventoryCategory, InventoryEvent, InventoryItem, InventoryStatus } from '../src/types.ts';
 
 const ROOT_COLLECTION = process.env.FIREBASE_COLLECTION || 'hanh_pham_manager';
@@ -217,6 +218,88 @@ class InventoryService {
     if (!this.firestore) return this.localEvents.get(id) || [];
     const snapshot = await this.events().where('itemId', '==', id).orderBy('createdAt', 'desc').limit(100).get();
     return snapshot.docs.map(doc => doc.data() as InventoryEvent);
+  }
+
+  // ---------- Sao lưu và khôi phục ----------
+
+  private root() {
+    if (!this.firestore) throw new Error('Kho QR cần kết nối Firebase Firestore.');
+    return this.firestore.collection(ROOT_COLLECTION).doc(ROOT_DOCUMENT);
+  }
+
+  private backupCollections() {
+    return {
+      items: this.items(),
+      events: this.events(),
+      counters: this.root().collection('_counters'),
+      legacyItems: this.root().collection('bridalInventory').doc('catalog').collection('items'),
+    };
+  }
+
+  /** Đọc toàn bộ kho tại cùng một thời điểm, để sản phẩm và lịch sử luôn khớp nhau. */
+  async exportSnapshot(): Promise<InventorySnapshot> {
+    const collections = this.backupCollections();
+    return this.firestore!.runTransaction(async transaction => {
+      const read = async (query: Query): Promise<StoredDoc[]> =>
+        (await transaction.get(query)).docs.map(doc => ({ id: doc.id, data: doc.data() }));
+      const [items, events, counters, legacyItems] = await Promise.all([
+        read(collections.items), read(collections.events), read(collections.counters), read(collections.legacyItems),
+      ]);
+      return { items, events, counters, legacyItems };
+    }, { readOnly: true });
+  }
+
+  /** Ghi theo lô nhỏ. Mỗi lô hoặc ghi trọn, hoặc không ghi gì; chạy lại từ đầu vẫn ra cùng kết quả. */
+  private async writeInBatches(writes: Array<(transaction: Transaction) => void>) {
+    for (let start = 0; start < writes.length; start += 300) {
+      await this.firestore!.runTransaction(async transaction => {
+        await this.assertActiveWriter(transaction);
+        writes.slice(start, start + 300).forEach(write => write(transaction));
+      });
+    }
+  }
+
+  private counterWrites(current: InventorySnapshot, backup: InventorySnapshot) {
+    const counters = this.backupCollections().counters;
+    const codes = [...current.items, ...backup.items].map(item => item.id);
+    const now = new Date().toISOString();
+    return [...mergeCounters(current.counters, backup.counters, codes)].map(([id, value]) =>
+      (transaction: Transaction) => { transaction.set(counters.doc(id), { value, updatedAt: now }, { merge: true }); });
+  }
+
+  /** Chỉ thêm lại những sản phẩm đã chọn và đang thiếu. Không sửa, không xoá sản phẩm đang có. */
+  async restoreMissing(backup: InventorySnapshot, qrCodes: string[]): Promise<InventoryItem[]> {
+    const current = await this.exportSnapshot();
+    const existing = new Set(current.items.map(item => item.id));
+    const wanted = new Set(qrCodes);
+    const items = backup.items.filter(item => wanted.has(item.id) && !existing.has(item.id));
+    const itemIds = new Set(items.map(item => item.data.id));
+    const events = backup.events.filter(event => itemIds.has(event.data.itemId));
+    const collections = this.backupCollections();
+    await this.writeInBatches([
+      // Số đếm trước, để mã của váy vừa khôi phục không bị cấp lại.
+      ...this.counterWrites(current, { ...backup, items }),
+      ...events.map(event => (transaction: Transaction) => { transaction.set(collections.events.doc(event.id), event.data); }),
+      ...items.map(item => (transaction: Transaction) => { transaction.set(collections.items.doc(item.id), item.data); }),
+    ]);
+    return items.map(item => item.data as InventoryItem);
+  }
+
+  /** Đưa cả kho về đúng như bản sao lưu. Trả về các sản phẩm vừa được thêm lại. */
+  async replaceAll(backup: InventorySnapshot): Promise<InventoryItem[]> {
+    const current = await this.exportSnapshot();
+    const collections = this.backupCollections();
+    const writes = this.counterWrites(current, backup);
+    for (const key of ['events', 'items', 'legacyItems'] as const) {
+      const keep = new Set(backup[key].map(doc => doc.id));
+      for (const doc of backup[key]) writes.push(transaction => { transaction.set(collections[key].doc(doc.id), doc.data); });
+      for (const doc of current[key]) {
+        if (!keep.has(doc.id)) writes.push(transaction => { transaction.delete(collections[key].doc(doc.id)); });
+      }
+    }
+    await this.writeInBatches(writes);
+    const existing = new Set(current.items.map(item => item.id));
+    return backup.items.filter(item => !existing.has(item.id)).map(item => item.data as InventoryItem);
   }
 }
 

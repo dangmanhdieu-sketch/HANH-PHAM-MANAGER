@@ -12,7 +12,7 @@ import { createHmac, hkdfSync, randomBytes, timingSafeEqual } from 'node:crypto'
 import { uploadInventoryImage, trashInventoryImage, uploadAttendancePhoto, getAttendancePhotoDataUrl, createGoogleDriveAuthorizationUrl, exchangeGoogleDriveCode } from './server/drive.ts';
 import { isPayrollMonthClosed } from './server/payrollAttendance.ts';
 import { automationManager } from './server/automation.ts';
-import { startDailyDriveBackup } from './server/driveBackup.ts';
+import { createManualBackup, isRestoreRunning, listDriveBackups, previewDriveBackup, restoreFullFromDrive, restoreFullFromFile, restoreMissingItems, startDailyDriveBackup } from './server/driveBackup.ts';
 import type { NhanVien, QuanLyModule, QuanLyRecord } from './src/types.ts';
 
 dotenv.config();
@@ -171,11 +171,14 @@ app.use('/api', (req: Request, res: Response, next: NextFunction) => {
   // turn a successful credential check into a failed login because an audit
   // write is temporarily unavailable. The login audit is queued separately.
   if (req.method === 'POST' && req.path === '/auth/login') return next();
+  if (isRestoreRunning() && req.method !== 'GET' && req.method !== 'HEAD') {
+    return res.status(503).json({ error: 'Hệ thống đang khôi phục dữ liệu. Vui lòng thử lại sau ít phút.' });
+  }
   // Full backup restore already performs its own staged Firestore persistence
   // and durability barrier inside restoreDatabase. Running the generic mutation
   // barrier a second time would rewrite the restored tables again and can keep
   // a large mobile restore request open long enough to be dropped.
-  if (req.method === 'POST' && req.path === '/backup/restore') return next();
+  if (req.method === 'POST' && (req.path === '/backup/restore' || /^\/backup\/drive\/[^/]+\/restore-full$/.test(req.path))) return next();
   if (!['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) return next();
 
   const originalSend = res.send.bind(res);
@@ -2236,12 +2239,50 @@ app.post('/api/contracts/recognize-handwriting', authenticateToken, async (req: 
 // 8. BACKUP & EXPORT ROUTES
 // ==========================================
 
-app.get('/api/backup/download', authenticateToken, requireAdmin, (_req: AuthRequest, res: Response) => {
-  const backup = dbService.backupDatabase();
-  res.setHeader('Content-Type', 'application/json');
-  res.setHeader('Content-Disposition', `attachment; filename="${backup.filename}"`);
-  return res.send(JSON.stringify(backup.data, null, 2));
+app.get('/api/backup/download', authenticateToken, requireAdmin, async (_req: AuthRequest, res: Response) => {
+  try {
+    const KHO_VAY = await inventoryService.exportSnapshot();
+    const backup = dbService.backupDatabase();
+    res.setHeader('Content-Type', 'application/json');
+    res.setHeader('Content-Disposition', `attachment; filename="${backup.filename}"`);
+    return res.send(JSON.stringify({ ...backup.data, KHO_VAY }, null, 2));
+  } catch (err: any) {
+    console.error('[BACKUP] download failed:', err?.message || err);
+    return res.status(503).json({ error: 'Không đọc được kho váy nên chưa tạo bản sao lưu. Vui lòng thử lại.' });
+  }
 });
+
+// Bản sao lưu trên Google Drive: danh sách, tạo ngay, xem bên trong và khôi phục.
+const actorOf = (req: AuthRequest) => ({ HoTen: req.user!.HoTen, Email: req.user!.Email });
+const driveBackupRoute = (work: (req: AuthRequest) => Promise<unknown>) => async (req: AuthRequest, res: Response) => {
+  try {
+    return res.json(await work(req));
+  } catch (err: any) {
+    console.error('[Drive Backup]', req.method, req.path, err?.message || err);
+    return res.status(400).json({ error: err?.message || 'Không thực hiện được. Vui lòng thử lại.' });
+  }
+};
+
+app.get('/api/backup/drive', authenticateToken, requireAdmin, driveBackupRoute(() => listDriveBackups()));
+
+app.post('/api/backup/drive', authenticateToken, requireAdmin, driveBackupRoute(async (req) => {
+  const created = await createManualBackup();
+  dbService.logAudit(req.user!.HoTen, req.user!.Email, 'Sao lưu lên Drive', created.name);
+  return created;
+}));
+
+app.get('/api/backup/drive/:fileId/preview', authenticateToken, requireAdmin, driveBackupRoute((req) => previewDriveBackup(req.params.fileId)));
+
+app.post('/api/backup/drive/:fileId/restore-items', authenticateToken, requireAdmin, driveBackupRoute((req) => {
+  const qrCodes = Array.isArray(req.body?.qrCodes) ? req.body.qrCodes.map(String) : [];
+  if (!qrCodes.length) throw new Error('Vui lòng chọn ít nhất một sản phẩm để khôi phục.');
+  return restoreMissingItems(req.params.fileId, qrCodes, actorOf(req));
+}));
+
+app.post('/api/backup/drive/:fileId/restore-full', authenticateToken, requireAdmin, driveBackupRoute((req) => {
+  if (req.body?.confirm !== 'KHOI PHUC') throw new Error('Vui lòng gõ KHOI PHUC để xác nhận.');
+  return restoreFullFromDrive(req.params.fileId, actorOf(req));
+}));
 
 app.post('/api/backup/restore', authenticateToken, requireAdmin, async (req: AuthRequest, res: Response) => {
   const startedAt = Date.now();
@@ -2253,12 +2294,9 @@ app.post('/api/backup/restore', authenticateToken, requireAdmin, async (req: Aut
   try { payloadBytes = Buffer.byteLength(JSON.stringify(incomingData || {}), 'utf8'); } catch { payloadBytes = -1; }
   console.info('[RESTORE] request received', { payloadBytes, tableCounts, actor: req.user?.Email });
   try {
-    await dbService.restoreDatabase(incomingData, {
-      HoTen: req.user!.HoTen,
-      Email: req.user!.Email,
-    });
+    const result = await restoreFullFromFile(incomingData, actorOf(req));
     console.info('[RESTORE] completed', { elapsedMs: Date.now() - startedAt, payloadBytes, tableCounts });
-    return res.json({ message: 'Đã khôi phục cơ sở dữ liệu thành công.' });
+    return res.json({ message: 'Đã khôi phục cơ sở dữ liệu thành công.', ...result });
   } catch (err: any) {
     console.error('[RESTORE] failed', { elapsedMs: Date.now() - startedAt, payloadBytes, tableCounts, error: err?.message || String(err), stack: err?.stack });
     return res.status(500).json({ error: err.message || 'Khôi phục thất bại; kiểm tra nhật ký máy chủ.' });

@@ -49,6 +49,15 @@ export const authStorage = {
   },
 };
 
+export type DriveBackupFile = { id: string; name: string; size: number; createdTime: string; kind: 'daily' | 'manual' | 'beforeRestore' | 'old' };
+export type DriveBackupCounts = Record<'employees' | 'attendance' | 'payroll' | 'advances' | 'commissions' | 'contractsAndOperations', number> & { inventory: number | null; inventoryEvents: number | null };
+export type DriveBackupPreview = {
+  createdAt: string;
+  counts: DriveBackupCounts;
+  currentCounts: DriveBackupCounts;
+  missingItems: Array<{ qrCode: string; name: string; category: string; size: string; location?: string; status: string }>;
+};
+
 async function request<T>(
   path: string,
   options: RequestInit = {}
@@ -963,6 +972,12 @@ export const api = {
         );
       }, 1000);
     },
+
+    listDriveBackups: () => request<DriveBackupFile[]>('/api/backup/drive'),
+    createDriveBackup: () => request<{ name: string; counts: DriveBackupCounts }>('/api/backup/drive', { method: 'POST', body: '{}' }),
+    previewDriveBackup: (id: string) => request<DriveBackupPreview>(`/api/backup/drive/${encodeURIComponent(id)}/preview`),
+    restoreDriveItems: (id: string, qrCodes: string[]) => request<{ restored: number; missingImages: number }>(`/api/backup/drive/${encodeURIComponent(id)}/restore-items`, { method: 'POST', body: JSON.stringify({ qrCodes }) }),
+    restoreDriveFull: (id: string, confirm: string) => request<{ inventoryRestored: boolean; missingImages: number }>(`/api/backup/drive/${encodeURIComponent(id)}/restore-full`, { method: 'POST', body: JSON.stringify({ confirm }) }),
 
     // -------------------------------------------------------
     // RESTORE BACKUP

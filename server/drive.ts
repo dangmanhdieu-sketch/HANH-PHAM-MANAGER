@@ -200,3 +200,22 @@ export async function trashInventoryImage(imageUrl: string): Promise<{ trashed: 
   });
   return { trashed: true };
 }
+
+/** Lấy ảnh sản phẩm ra khỏi thùng rác Drive sau khi khôi phục váy. */
+export async function untrashInventoryImage(imageUrl: string): Promise<'ok' | 'missing'> {
+  const fileId = driveFileIdFromUrl(imageUrl);
+  if (!fileId) return 'ok';
+  try {
+    const token = await accessToken();
+    const file = await driveRequest('files/' + encodeURIComponent(fileId) + '?fields=id,trashed', token);
+    if (file.trashed) {
+      await driveRequest('files/' + encodeURIComponent(fileId) + '?fields=id,trashed', token, {
+        method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ trashed: false }),
+      });
+    }
+    return 'ok';
+  } catch (error: any) {
+    console.error('[INVENTORY] Drive image recovery failed:', { fileId, error: error?.message || error });
+    return 'missing';
+  }
+}

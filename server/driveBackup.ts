@@ -1,25 +1,21 @@
-import { gzipSync } from 'node:zlib';
-import { createCipheriv, randomBytes, scryptSync } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import { dbService } from './db.ts';
+import { untrashInventoryImage } from './drive.ts';
+import { inventoryService } from './inventory.ts';
+import { assertRestorableDatabase, packBackup, parseInventorySnapshot, unpackBackup, type BackupPayload, type InventorySnapshot } from './backupFormat.ts';
+import type { InventoryItem } from '../src/types.ts';
 
 const ROOT_FOLDER_ID = process.env.GOOGLE_DRIVE_FOLDER_ID || '1YL_HvA_D_FGPn2dwqolkWhuQPwF918qX';
 const BACKUP_FOLDER_NAME = '00 - SAO LUU DU LIEU';
 const TIME_ZONE = process.env.APP_TIMEZONE || 'Asia/Ho_Chi_Minh';
 const DAILY_HOUR = 2;
 const DAILY_MINUTE = 15;
-const BACKUP_MAGIC = Buffer.from('HPB1');
-
-function encryptBackup(compressed: Buffer): Buffer {
-  const passphrase = requiredEnv('GOOGLE_DRIVE_BACKUP_ENCRYPTION_KEY');
-  if (passphrase.length < 24) throw new Error('GOOGLE_DRIVE_BACKUP_ENCRYPTION_KEY phải có ít nhất 24 ký tự.');
-  const salt = randomBytes(16);
-  const iv = randomBytes(12);
-  const key = scryptSync(passphrase, salt, 32);
-  const cipher = createCipheriv('aes-256-gcm', key, iv);
-  const ciphertext = Buffer.concat([cipher.update(compressed), cipher.final()]);
-  const tag = cipher.getAuthTag();
-  return Buffer.concat([BACKUP_MAGIC, salt, iv, tag, ciphertext]);
-}
+const FILE_PREFIX = 'HANH_PHAM_MANAGER_';
+// Tên khác với tệp kiểu cũ (HANH_PHAM_MANAGER_<ngày>), nên bản đầy đủ đầu tiên
+// được tạo ngay khi cập nhật app, kể cả khi hôm đó đã có tệp kiểu cũ.
+const KIND_PREFIX = { daily: 'DAY_DU_', manual: 'THU_CONG_', beforeRestore: 'TRUOC_KHOI_PHUC_' } as const;
+type BackupKind = keyof typeof KIND_PREFIX;
+const RESUMABLE_FROM_BYTES = 5 * 1024 * 1024;
 
 type GoogleToken = { access_token?: string; expires_in?: number; error?: string; error_description?: string };
 let cachedToken: { value: string; expiresAt: number } | null = null;
@@ -40,7 +36,7 @@ function localParts(date = new Date()) {
     hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
   }).formatToParts(date);
   const get = (key: string) => parts.find((part) => part.type === key)?.value || '';
-  return { date: `${get('year')}-${get('month')}-${get('day')}`, hour: Number(get('hour')), minute: Number(get('minute')) };
+  return { date: `${get('year')}-${get('month')}-${get('day')}`, hour: Number(get('hour')), minute: Number(get('minute')), time: `${get('hour')}${get('minute')}${get('second')}` };
 }
 
 async function getToken(): Promise<string> {
@@ -96,66 +92,188 @@ async function alreadyUploaded(name: string, folderId: string, token: string): P
   return Array.isArray(found.files) && found.files.length > 0;
 }
 
-async function uploadPrivateBackup(name: string, folderId: string, compressed: Buffer, token: string) {
-  const boundary = 'hp_backup_' + Date.now();
-  const metadata = { name, mimeType: 'application/octet-stream', parents: [folderId], description: 'HẠNH PHẠM MANAGER daily Firestore backup. Private; contains confidential business and employee records.' };
-  const body = Buffer.concat([
-    Buffer.from(`--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(metadata)}\r\n--${boundary}\r\nContent-Type: application/octet-stream\r\n\r\n`),
-    compressed,
-    Buffer.from(`\r\n--${boundary}--`),
-  ]);
-  const result = await driveRequest('https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,name,size,createdTime', token, {
-    method: 'POST',
-    headers: { 'Content-Type': 'multipart/related; boundary=' + boundary },
-    body,
-  });
+async function uploadPrivateBackup(name: string, folderId: string, content: Buffer, token: string) {
+  const metadata = { name, mimeType: 'application/octet-stream', parents: [folderId], description: 'HẠNH PHẠM MANAGER Firestore backup. Private; contains confidential business and employee records.' };
+  const fields = '&fields=id,name,size,md5Checksum,createdTime';
+  let result: any;
+  if (content.length < RESUMABLE_FROM_BYTES) {
+    const boundary = 'hp_backup_' + Date.now();
+    result = await driveRequest('https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart' + fields, token, {
+      method: 'POST',
+      headers: { 'Content-Type': 'multipart/related; boundary=' + boundary },
+      body: Buffer.concat([
+        Buffer.from(`--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(metadata)}\r\n--${boundary}\r\nContent-Type: application/octet-stream\r\n\r\n`),
+        content,
+        Buffer.from(`\r\n--${boundary}--`),
+      ]),
+    });
+  } else {
+    // Google chỉ nhận tệp dưới 5 MB theo cách gửi một lần.
+    const session = await fetch('https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable' + fields, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json; charset=UTF-8', 'X-Upload-Content-Type': 'application/octet-stream', 'X-Upload-Content-Length': String(content.length) },
+      body: JSON.stringify(metadata),
+    });
+    const location = session.headers.get('location');
+    if (!session.ok || !location) throw new Error(`Google Drive không mở được phiên tải lên (HTTP ${session.status}).`);
+    result = await driveRequest(location, token, { method: 'PUT', headers: { 'Content-Type': 'application/octet-stream' }, body: new Uint8Array(content) });
+  }
   if (!result.id) throw new Error('Google Drive không xác nhận đã tạo file sao lưu.');
+  if (result.md5Checksum !== createHash('md5').update(content).digest('hex')) {
+    await driveRequest('https://www.googleapis.com/drive/v3/files/' + encodeURIComponent(result.id), token, {
+      method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ trashed: true }),
+    }).catch(() => undefined);
+    throw new Error('Tệp trên Google Drive không khớp với dữ liệu đã gửi. Vui lòng sao lưu lại.');
+  }
   return result;
 }
 
-async function createBackup() {
+function countRecords(database: Record<string, any>, inventory: InventorySnapshot | null) {
+  const size = (key: string) => (Array.isArray(database[key]) ? database[key].length : 0);
+  return {
+    employees: size('NHANVIEN'),
+    attendance: size('CHAMCONG'),
+    payroll: size('LUONG'),
+    advances: size('TAM_UNG'),
+    commissions: size('HOAHONG'),
+    contractsAndOperations: size('QUAN_LY'),
+    inventory: inventory ? inventory.items.length : null,
+    inventoryEvents: inventory ? inventory.events.length : null,
+  };
+}
+
+/** Trả về null khi bản sao lưu hằng ngày của hôm nay đã có. */
+async function createBackup(kind: BackupKind) {
   await dbService.waitUntilReady();
   const now = new Date();
-  const date = localParts(now).date;
-  const filename = `HANH_PHAM_MANAGER_${date}.json.gz.enc`;
+  const local = localParts(now);
+  const filename = `${FILE_PREFIX}${KIND_PREFIX[kind]}${local.date}${kind === 'daily' ? '' : '_' + local.time}.json.gz.enc`;
   const token = await getToken();
   const folderId = await findOrCreateBackupFolder(token);
-  if (await alreadyUploaded(filename, folderId, token)) {
+  if (kind === 'daily' && await alreadyUploaded(filename, folderId, token)) {
     console.info('[Drive Backup] Bản sao lưu hôm nay đã tồn tại; bỏ qua để tránh tạo trùng:', filename);
-    return;
+    return null;
   }
 
+  const inventory = await inventoryService.exportSnapshot();
   const database = dbService.getRawData();
-  const inventory: any[] = [];
-  let cursor: string | undefined;
-  do {
-    const page = await dbService.listVayCuoiItems(50, cursor);
-    inventory.push(...page.items);
-    cursor = page.nextCursor || undefined;
-  } while (cursor);
-
-  const payload = {
-    backupFormat: 'hanh-pham-manager-full-v1',
+  const counts = countRecords(database, inventory);
+  const encrypted = packBackup({
+    backupFormat: 'hanh-pham-manager-full-v2',
     createdAt: now.toISOString(),
     timeZone: TIME_ZONE,
     source: 'Firestore',
     database,
-    bridalInventory: inventory,
-    counts: {
-      employees: database.NHANVIEN?.length || 0,
-      attendance: database.CHAMCONG?.length || 0,
-      payroll: database.LUONG?.length || 0,
-      advances: database.TAM_UNG?.length || 0,
-      commissions: database.HOAHONG?.length || 0,
-      contractsAndOperations: database.QUAN_LY?.length || 0,
-      inventory: inventory.length,
-    },
-  };
-  const compressed = gzipSync(Buffer.from(JSON.stringify(payload), 'utf8'), { level: 6 });
-  const encrypted = encryptBackup(compressed);
+    inventory,
+    counts,
+  }, requiredEnv('GOOGLE_DRIVE_BACKUP_ENCRYPTION_KEY'));
   const uploaded = await uploadPrivateBackup(filename, folderId, encrypted, token);
-  console.info('[Drive Backup] Upload verified by Drive API:', {
-    filename, fileId: uploaded.id, bytes: encrypted.length, counts: payload.counts,
+  console.info('[Drive Backup] Upload verified by checksum:', { filename, fileId: uploaded.id, bytes: encrypted.length, counts });
+  return { id: String(uploaded.id), name: filename, counts };
+}
+
+// ---------- Danh sách, xem trước và khôi phục ----------
+
+let restoring = false;
+/** Trong lúc khôi phục, máy chủ từ chối mọi thao tác ghi khác để dữ liệu không bị trộn. */
+export const isRestoreRunning = () => restoring;
+
+async function exclusively<T>(work: () => Promise<T>): Promise<T> {
+  if (restoring) throw new Error('Đang có một lần khôi phục khác chạy. Vui lòng chờ xong rồi thử lại.');
+  restoring = true;
+  try { return await work(); } finally { restoring = false; }
+}
+
+export async function createManualBackup() {
+  return (await createBackup('manual'))!;
+}
+
+export async function listDriveBackups() {
+  const token = await getToken();
+  const folderId = await findOrCreateBackupFolder(token);
+  const q = `'${folderId}' in parents and name contains '${FILE_PREFIX}' and trashed=false`;
+  const found = await driveRequest('https://www.googleapis.com/drive/v3/files?q=' + encodeURIComponent(q) + '&orderBy=createdTime%20desc&fields=files(id,name,size,createdTime)&pageSize=60', token);
+  return (found.files || []).map((file: any) => {
+    const rest = String(file.name).slice(FILE_PREFIX.length);
+    const kind = (Object.keys(KIND_PREFIX) as BackupKind[]).find(key => rest.startsWith(KIND_PREFIX[key]));
+    return { id: String(file.id), name: String(file.name), size: Number(file.size || 0), createdTime: String(file.createdTime || ''), kind: kind || 'old' };
+  });
+}
+
+async function openDriveBackup(fileId: string): Promise<BackupPayload> {
+  if (!/^[A-Za-z0-9_-]{10,}$/.test(fileId)) throw new Error('Mã tệp sao lưu không hợp lệ.');
+  const token = await getToken();
+  const folderId = await findOrCreateBackupFolder(token);
+  const url = 'https://www.googleapis.com/drive/v3/files/' + encodeURIComponent(fileId);
+  const file = await driveRequest(url + '?fields=id,parents,trashed', token);
+  if (file.trashed || !(file.parents || []).includes(folderId)) throw new Error('Tệp này không nằm trong thư mục sao lưu.');
+  const response = await fetch(url + '?alt=media', { headers: { Authorization: `Bearer ${token}` } });
+  if (!response.ok) throw new Error(`Không tải được bản sao lưu từ Google Drive (HTTP ${response.status}).`);
+  return unpackBackup(Buffer.from(await response.arrayBuffer()), requiredEnv('GOOGLE_DRIVE_BACKUP_ENCRYPTION_KEY'));
+}
+
+export async function previewDriveBackup(fileId: string) {
+  const backup = await openDriveBackup(fileId);
+  const currentInventory = await inventoryService.exportSnapshot();
+  const existing = new Set(currentInventory.items.map(item => item.id));
+  return {
+    createdAt: backup.createdAt,
+    counts: countRecords(backup.database, backup.inventory),
+    currentCounts: countRecords(dbService.getRawData(), currentInventory),
+    missingItems: (backup.inventory?.items || []).filter(item => !existing.has(item.id))
+      .map(({ id, data }) => ({ qrCode: id, name: data.name, category: data.category, size: data.size, location: data.location, status: data.status })),
+  };
+}
+
+async function recoverImages(items: InventoryItem[]) {
+  const urls = [...new Set(items.map(item => String(item.imageUrl || '')).filter(Boolean))];
+  let missing = 0;
+  for (let start = 0; start < urls.length; start += 5) {
+    const results = await Promise.all(urls.slice(start, start + 5).map(untrashInventoryImage));
+    missing += results.filter(result => result === 'missing').length;
+  }
+  return missing;
+}
+
+export async function restoreMissingItems(fileId: string, qrCodes: string[], actor: { HoTen: string; Email: string }) {
+  return exclusively(async () => {
+    const backup = await openDriveBackup(fileId);
+    if (!backup.inventory) throw new Error('Bản sao lưu kiểu cũ này không có kho váy.');
+    const restored = await inventoryService.restoreMissing(backup.inventory, qrCodes);
+    dbService.logAudit(actor.HoTen, actor.Email, 'Khôi phục váy', `Khôi phục ${restored.length} sản phẩm từ bản sao lưu ${backup.createdAt}: ${restored.map(item => item.qrCode).join(', ').slice(0, 2000)}`);
+    return { restored: restored.length, missingImages: await recoverImages(restored) };
+  });
+}
+
+/** Thứ tự cố định: kiểm tra tệp, sao lưu hiện trạng, dữ liệu chung, rồi kho váy. */
+async function restoreEverything(database: any, inventory: InventorySnapshot | null, actor: { HoTen: string; Email: string }) {
+  assertRestorableDatabase(database);
+  const safety = (await createBackup('beforeRestore'))!;
+  await dbService.restoreDatabase(database, actor);
+  let missingImages = 0;
+  if (inventory) {
+    try {
+      missingImages = await recoverImages(await inventoryService.replaceAll(inventory));
+    } catch (error: any) {
+      console.error('[RESTORE] inventory stage failed:', error?.message || error);
+      throw new Error('Dữ liệu chung đã khôi phục nhưng kho váy chưa xong. Hãy bấm khôi phục lại cùng bản này. Bản trước khi khôi phục: ' + safety.name);
+    }
+  }
+  return { safetyBackup: safety.name, inventoryRestored: Boolean(inventory), missingImages };
+}
+
+export async function restoreFullFromDrive(fileId: string, actor: { HoTen: string; Email: string }) {
+  return exclusively(async () => {
+    const backup = await openDriveBackup(fileId);
+    return restoreEverything(backup.database, backup.inventory, actor);
+  });
+}
+
+/** Tệp JSON tải về máy: như dữ liệu chung, kèm thêm khoá KHO_VAY. */
+export async function restoreFullFromFile(incoming: any, actor: { HoTen: string; Email: string }) {
+  return exclusively(async () => {
+    const { KHO_VAY, ...database } = incoming && typeof incoming === 'object' ? incoming : {} as any;
+    return restoreEverything(database, KHO_VAY ? parseInventorySnapshot(KHO_VAY) : null, actor);
   });
 }
 
@@ -166,7 +284,7 @@ export function startDailyDriveBackup() {
   if (timer) clearInterval(timer);
   console.info('[Drive Backup] Daily backup scheduler enabled at 02:15', TIME_ZONE);
   const check = async () => {
-    if (running) return;
+    if (running || restoring) return;
     const local = localParts();
     const key = local.date;
     if (!firstRunPending && (local.hour < DAILY_HOUR || (local.hour === DAILY_HOUR && local.minute < DAILY_MINUTE))) return;
@@ -175,7 +293,7 @@ export function startDailyDriveBackup() {
     running = true;
     lastAttemptKey = key;
     try {
-      await createBackup();
+      await createBackup('daily');
       firstRunPending = false;
       consecutiveFailures = 0;
       nextRetryAt = 0;

@@ -21,6 +21,7 @@ import {
 } from 'lucide-react';
 import type { AuditLog, SystemConfig } from '../../types';
 import { api } from '../../api';
+import { DriveBackupPanel } from './DriveBackupPanel';
 
 interface AuditAndAutomationProps {
   onRefreshAll: () => void;
@@ -350,10 +351,12 @@ export const AuditAndAutomation: React.FC<AuditAndAutomationProps> = ({ onRefres
               SAO LƯU & KHÔI PHỤC DỮ LIỆU (BACKUP & RESTORE)
             </h2>
             <p className="text-xs text-stone-500">
-              Bảo toàn dữ liệu chấm công, hồ sơ nhân sự, bảng lương và hoa hồng theo tiêu chuẩn an toàn.
+              Gồm kho váy, lịch sử kho, nhân sự, chấm công, lương, hoa hồng, hợp đồng và thu chi.
             </p>
           </div>
         </div>
+
+        <DriveBackupPanel onRestored={async () => { await loadData(); await onRefreshAll(); }} />
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
           {/* Export / Download backup */}
@@ -363,7 +366,7 @@ export const AuditAndAutomation: React.FC<AuditAndAutomationProps> = ({ onRefres
               Tải Xuống Bản Sao Lưu Database (JSON)
             </h3>
             <p className="text-stone-600 leading-relaxed text-[11px]">
-              Tải về toàn bộ cơ sở dữ liệu hiện tại bao gồm: 7 bảng (NHANVIEN, CHAMCONG, LUONG, HOAHONG, THONGKE, AUDIT_LOG, NOTIFICATIONS).
+              Tải về toàn bộ cơ sở dữ liệu hiện tại và kho váy về máy. Tệp này không được mã hoá, hãy giữ kín.
             </p>
             <button
               type="button"
@@ -382,7 +385,7 @@ export const AuditAndAutomation: React.FC<AuditAndAutomationProps> = ({ onRefres
               Khôi Phục Database Từ File Sao Lưu
             </h3>
             <p className="text-stone-600 leading-relaxed text-[11px]">
-              Tải lên file JSON đã sao lưu trước đó. Hệ thống sẽ tự động sao lưu phiên bản hiện tại trước khi ghi đè để đảm bảo an toàn tuyệt đối.
+              Tải lên file JSON đã sao lưu trước đó. Hệ thống sẽ tự sao lưu dữ liệu hiện tại lên Google Drive trước khi ghi đè; nếu không sao lưu được thì sẽ không ghi đè.
             </p>
             <label className="inline-flex items-center gap-2 px-4 py-2 bg-stone-900 hover:bg-stone-800 text-white rounded-lg font-semibold cursor-pointer transition">
               <Upload className="w-3.5 h-3.5 text-[#dfc79f]" />
