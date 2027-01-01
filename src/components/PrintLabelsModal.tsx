@@ -1,9 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Bluetooth, Share2, X } from 'lucide-react';
+import { Bluetooth, Download, Share2, X } from 'lucide-react';
 import {
   GAP_COMMANDS, LABEL_PRESETS, DEFAULT_LAYOUT, testGapCommand, type LabelItem, type LabelLayout, type PrinterSettings,
-  cancelPrinting, clampLayout, connectedPrinterName, layoutOf, loadPrinterSettings, presetOf, printLabelsBluetooth,
-  renderLabelCanvas, savePrinterSettings, shareLabels, supportsBluetoothPrint,
+  canShareFiles, cancelPrinting, clampLayout, downloadFiles, labelFiles, shareFiles, connectedPrinterName, layoutOf, loadPrinterSettings, presetOf, printLabelsBluetooth,
+  renderLabelCanvas, savePrinterSettings, supportsBluetoothPrint,
 } from '../utils/labelPrinter';
 
 interface Props { items: LabelItem[]; onClose: () => void; }
@@ -15,7 +15,7 @@ export const PrintLabelsModal: React.FC<Props> = ({ items, onClose }) => {
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
   const [printerName, setPrinterName] = useState(connectedPrinterName());
-  const [showBluetooth, setShowBluetooth] = useState(supportsBluetoothPrint);
+  const [showBluetooth, setShowBluetooth] = useState(false);
   // Dò lệnh căn khe: thử lần lượt từng lệnh, người dùng xác nhận giấy có dừng đúng khe không.
   const [probeIndex, setProbeIndex] = useState<number | null>(null);
   const [probeSent, setProbeSent] = useState(false);
@@ -33,6 +33,20 @@ export const PrintLabelsModal: React.FC<Props> = ({ items, onClose }) => {
     renderLabelCanvas(items[0], preset).then(canvas => { if (active) setPreview(canvas.toDataURL('image/png')); }).catch(() => { if (active) setPreview(''); });
     return () => { active = false; };
   }, [items, preset]);
+
+  // Tạo sẵn ảnh tem (sau khi ngừng kéo/phóng 0,3 giây) để lúc bấm in mở bảng chia sẻ được ngay.
+  const [files, setFiles] = useState<File[]>([]);
+  const layoutKey = `${settings.presetId}|${layout.scale}|${layout.dx}|${layout.dy}`;
+  useEffect(() => {
+    let active = true;
+    setFiles([]);
+    const timer = window.setTimeout(() => {
+      labelFiles(items, settings).then(result => { if (active) setFiles(result); }).catch(e => { if (active) setError(e?.message || 'Không tạo được ảnh tem.'); });
+    }, 300);
+    return () => { active = false; window.clearTimeout(timer); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [items, layoutKey]);
+  const shareSupported = canShareFiles(files);
 
   const setLayout = (next: LabelLayout) => setSettings(current => ({ ...current, layouts: { ...(current.layouts || {}), [current.presetId]: clampLayout(next) } }));
 
@@ -72,14 +86,20 @@ export const PrintLabelsModal: React.FC<Props> = ({ items, onClose }) => {
     setSettings({ ...settings, presetId: next.id, protocol: next.protocol });
   };
 
-  const share = async () => {
-    setBusy(true); setError(''); setMessage('');
-    try {
-      const result = await shareLabels(items, settings);
-      if (result === 'shared') setMessage('Đã mở bảng Chia sẻ. Chọn app Puty để in. Nếu không thấy Puty, chọn "Lưu" rồi mở app Puty, vào in ảnh và chọn ảnh tem.');
-      else if (result === 'downloaded') setMessage('Đã lưu ảnh tem về máy. Mở app Puty, vào in ảnh, chọn ảnh tem vừa lưu.');
-    } catch (e: any) { setError(e?.message || 'Không tạo được ảnh tem.'); }
-    finally { setBusy(false); }
+  const share = () => {
+    setError(''); setMessage('');
+    if (!files.length) { setMessage('Đang tạo ảnh tem, bấm lại sau 1 giây.'); return; }
+    if (!shareSupported) { setError('Trình duyệt này không chia sẻ ảnh sang app khác được. Hãy mở app Hạnh Phạm bằng Chrome, hoặc bấm "Lưu ảnh tem" rồi mở ảnh trong app Puty.'); return; }
+    // Gọi chia sẻ ngay trong cú bấm, không có bước chờ nào trước đó.
+    shareFiles(files)
+      .then(result => { if (result === 'shared') setMessage('Đã gửi ảnh sang app được chọn. Lần sau app Puty sẽ nằm đầu danh sách chia sẻ.'); })
+      .catch(e => setError(e?.message || 'Không chia sẻ được ảnh tem.'));
+  };
+  const save = () => {
+    setError('');
+    if (!files.length) { setMessage('Đang tạo ảnh tem, bấm lại sau 1 giây.'); return; }
+    downloadFiles(files);
+    setMessage('Đã lưu ảnh tem vào máy. Mở app Puty, vào in ảnh, chọn ảnh tem vừa lưu.');
   };
 
   const nudge = (dx: number, dy: number) => setSettings(current => ({
@@ -165,11 +185,14 @@ export const PrintLabelsModal: React.FC<Props> = ({ items, onClose }) => {
           </div>
         </div>}
 
-        <button type="button" disabled={busy} onClick={() => void share()} className="mt-4 inline-flex w-full items-center justify-center gap-2 rounded-lg bg-stone-900 px-3 py-3 text-sm font-bold text-white disabled:opacity-50">
-          <Share2 size={16} /> In bằng app Puty (tự căn tem)
+        <button type="button" disabled={busy || !files.length} onClick={share} className="mt-4 inline-flex w-full items-center justify-center gap-2 rounded-lg bg-stone-900 px-3 py-3 text-sm font-bold text-white disabled:opacity-50">
+          <Share2 size={16} /> {files.length ? 'In bằng app Puty (tự căn tem)' : 'Đang tạo ảnh tem...'}
+        </button>
+        <button type="button" disabled={busy || !files.length} onClick={save} className="mt-2 inline-flex w-full items-center justify-center gap-2 rounded-lg border px-3 py-2 text-xs font-semibold text-stone-600 disabled:opacity-50">
+          <Download size={14} /> Lưu ảnh tem vào máy
         </button>
         <div className="mt-2 space-y-1 text-xs text-stone-500">
-          <p>1. Bấm nút trên, chọn app <b>Puty</b> trong danh sách chia sẻ. Nếu không thấy, chọn Lưu ảnh rồi mở app Puty, vào in ảnh.</p>
+          <p>1. Bấm nút đen, bảng chia sẻ hiện ra, chọn app <b>Puty</b>. App web không mở thẳng app Puty được, nhưng từ lần sau Puty sẽ nằm đầu danh sách.</p>
           <p>2. Trong app Puty chọn khổ {preset.widthMm} × {preset.heightMm}mm. Ảnh tem đã đúng tỉ lệ nên chỉ cần bấm in.</p>
           {items.length > 1 && <p>Sẽ tạo {items.length} ảnh tem, mỗi sản phẩm một ảnh.</p>}
         </div>

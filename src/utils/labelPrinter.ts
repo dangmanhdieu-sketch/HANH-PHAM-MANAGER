@@ -384,17 +384,26 @@ export const labelFiles = async (items: LabelItem[], settings: PrinterSettings) 
  * Mở bảng Chia sẻ của điện thoại với ảnh tem (iPhone: chọn app máy in PUTY hoặc
  * "Lưu hình ảnh"). Nếu không chia sẻ được thì tải ảnh về máy.
  */
-export const shareLabels = async (items: LabelItem[], settings: PrinterSettings) => {
-  const files = await labelFiles(items, settings);
+export const canShareFiles = (files: File[]) => {
   const nav = navigator as any;
-  if (nav.canShare && nav.canShare({ files })) {
-    try {
-      await nav.share({ files, title: 'Tem QR Hạnh Phạm' });
-      return 'shared' as const;
-    } catch (error: any) {
-      if (error?.name === 'AbortError') return 'cancelled' as const;
-    }
+  return !!(files.length && nav.share && nav.canShare && nav.canShare({ files }));
+};
+
+/**
+ * Mở bảng Chia sẻ với ảnh tem đã tạo sẵn. Phải gọi ngay trong lúc bấm nút, không chờ
+ * vẽ ảnh trước: Chrome chỉ cho chia sẻ khi lệnh còn gắn với cú bấm, chờ lâu là bị từ chối.
+ */
+export const shareFiles = async (files: File[]) => {
+  try {
+    await (navigator as any).share({ files });
+    return 'shared' as const;
+  } catch (error: any) {
+    if (error?.name === 'AbortError') return 'cancelled' as const;
+    throw new Error('Điện thoại không mở được bảng chia sẻ (' + (error?.name || 'lỗi') + '). Hãy mở app bằng Chrome rồi thử lại, hoặc bấm "Lưu ảnh tem".');
   }
+};
+
+export const downloadFiles = (files: File[]) => {
   for (const file of files) {
     const url = URL.createObjectURL(file);
     const link = document.createElement('a');
@@ -402,5 +411,4 @@ export const shareLabels = async (items: LabelItem[], settings: PrinterSettings)
     document.body.appendChild(link); link.click(); link.remove();
     setTimeout(() => URL.revokeObjectURL(url), 60000);
   }
-  return 'downloaded' as const;
 };
